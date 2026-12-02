@@ -10,7 +10,8 @@ Struttura su disco:
   CSV (pipe-separated, con header):
       name | video | start | end | speaker | orth | translation
 
-Landmark layout (94 punti × 4 dimensioni [x, y, z, conf]):
+Landmark layout su disco (94 punti × 4 dimensioni [x, y, z, conf]).
+Il canale conf viene scartato al caricamento: il modello riceve solo [x, y, z].
   [ 0-16]  pose upper body (17 pt)
   [17-37]  left hand       (21 pt)
   [38-58]  right hand      (21 pt)
@@ -25,7 +26,6 @@ Normalizzazione:
   - x, y, z sono già in [0, 1] come output di MediaPipe (normalizzati per
     dimensione immagine). Si applica una clip a [0, 1] per sicurezza e poi
     una standardizzazione per-feature (media/std calcolata sul training set).
-  - Il canale confidence (indice 3) non viene standardizzato: è già in [0, 1].
   - Normalizzazione relativa alle mani (wrist-relative) applicabile opzionalmente.
 """
 
@@ -47,14 +47,61 @@ from torch.nn.utils.rnn import pad_sequence
 # Costanti
 # ─────────────────────────────────────────────
 N_LANDMARKS = 94
-N_DIMS      = 4                          # x, y, z, confidence
-FEAT_DIM    = N_LANDMARKS * N_DIMS       # 376
+RAW_DIMS    = 4                          # su disco: x, y, z, confidence
+N_DIMS      = 3                          # al modello: x, y, z
+FEAT_DIM    = N_LANDMARKS * N_DIMS       # 282
 
 # Slices per gruppo di landmark
 POSE_LANDMARKS       = 17
 LEFT_HAND_LANDMARKS  = 21
 RIGHT_HAND_LANDMARKS = 21
 FACE_LANDMARKS       = 35               # mouth+eyes+nose+eyebrows = 12+8+8+1+3+3
+
+def to_xyz(arr: np.ndarray) -> np.ndarray:
+    """(T, 94, 4) o (T, 376) su disco → (T, 94, 3): scarta la confidence."""
+    if arr.ndim == 2:
+        arr = arr.reshape(arr.shape[0], -1, RAW_DIMS)
+    if arr.ndim != 3:
+        raise ValueError(f"Shape landmarks non supportata: {arr.shape}")
+    return arr[..., :N_DIMS]
+
+
+def _hflip_permutation() -> list[int]:
+    """Indici che scambiano i landmark sinistri ↔ destri dopo uno specchio orizzontale."""
+    p = list(range(N_LANDMARKS))
+    def swap(a: int, b: int):
+        p[a], p[b] = p[b], p[a]
+    # Posa MediaPipe: occhi, orecchie, bocca, spalle, gomiti, polsi (0 = naso resta)
+    for a, b in [(1, 4), (2, 5), (3, 6), (7, 8), (9, 10), (11, 12), (13, 14), (15, 16)]:
+        swap(a, b)
+    for i in range(21):                       # mano sinistra ↔ mano destra
+        swap(17 + i, 38 + i)
+    # Viso: i punti salvati sono medie di gruppi raw MediaPipe non speculari,
+    # quindi nessuna corrispondenza è esatta. Questa è l'assegnazione ottima
+    # (Hungarian) tra viso medio specchiato e viso medio, calcolata su 53k frame
+    # di training: errore medio residuo ~2 px bocca, ~1.7 px occhi, ~3 px sopracciglia
+    # (frame 210x260). Slot 59..93 ← sorgente.
+    # shortcut: flip del viso approssimato, per renderlo esatto serve ri-estrarre
+    # i landmark con gruppi raw speculari (sx/dx e bocca simmetrica).
+    p[59:94] = [61, 60, 59, 64, 63, 62, 67, 66, 65, 70, 69, 68,   # bocca
+                83, 82, 81, 80, 79, 86, 85, 84,                   # occhio sx ← dx
+                75, 74, 73, 72, 71, 78, 77, 76,                   # occhio dx ← sx
+                87,                                               # naso
+                92, 93, 91, 90, 88, 89]                           # sopracciglia
+    return p
+
+
+HFLIP_PERM = _hflip_permutation()
+
+
+def hflip_landmarks(lm: Tensor) -> Tensor:
+    """Specchia (T, 94, 3) in coordinate MediaPipe grezze: x → 1-x e scambio sx↔dx.
+    I landmark non rilevati (tutti 0) restano a 0."""
+    detected = lm.abs().sum(-1) > 0
+    lm = lm.clone()
+    lm[..., 0] = torch.where(detected, 1.0 - lm[..., 0], lm[..., 0])
+    return lm[:, HFLIP_PERM]
+
 
 POSE_SLICE       = slice(0,  17)
 LEFT_HAND_SLICE  = slice(17, 38)
@@ -203,11 +250,11 @@ class PhoenixDataset(Dataset):
                            oppure 'orth' (gloss in maiuscolo).
         max_src_len:       numero massimo di frame (None = nessun limite).
         max_tgt_len:       numero massimo di token target (None = nessun limite).
-        flatten_landmarks: True → output (T, 376); False → output (T, 94, 4).
+        flatten_landmarks: True → output (T, 282); False → output (T, 94, 3).
         pose_weight:       peso applicato ai landmark di posa dopo normalizzazione.
         hand_weight:       peso applicato ai landmark delle mani dopo normalizzazione.
         face_weight:       peso applicato ai landmark del viso dopo normalizzazione.
-        normalize_stats:   dict con 'mean' e 'std' numpy arrays di shape (376,)
+        normalize_stats:   dict con 'mean' e 'std' numpy arrays di shape (282,)
                            calcolati sul training set (coordinate x/y/z).
                            Se None non viene applicata la standardizzazione.
         use_hand_relative_norm: se True, i landmark delle mani vengono
@@ -215,6 +262,7 @@ class PhoenixDataset(Dataset):
         subset_fraction:   frazione del dataset da usare (es. 0.1 = 10%).
         max_samples:       numero massimo di campioni.
         sample_seed:       seed per il campionamento riproducibile.
+        hflip_prob:        probabilità di specchiare il campione (solo training).
     """
 
     def __init__(
@@ -234,7 +282,9 @@ class PhoenixDataset(Dataset):
         subset_fraction: Optional[float] = None,
         max_samples: Optional[int] = None,
         sample_seed: int = 42,
+        hflip_prob: float = 0.0,
     ):
+        self.hflip_prob      = hflip_prob
         self.landmarks_dir   = Path(landmarks_dir)
         self.tokenizer       = tokenizer
         self.target_field    = target_field
@@ -249,14 +299,14 @@ class PhoenixDataset(Dataset):
         self.sample_seed     = sample_seed
         self.use_hand_relative_norm = use_hand_relative_norm
 
-        # Normalizzazione per-feature (solo sui canali x/y/z, non su confidence)
+        # Normalizzazione per-feature su x/y/z
         self.normalize_stats = normalize_stats
         if normalize_stats is not None:
             mean = normalize_stats.get("mean")
             std  = normalize_stats.get("std")
             if mean is None or std is None:
                 raise ValueError("normalize_stats deve contenere 'mean' e 'std'")
-            self._norm_mean = np.asarray(mean, dtype=np.float32)  # (376,)
+            self._norm_mean = np.asarray(mean, dtype=np.float32)  # (282,)
             self._norm_std  = np.asarray(std,  dtype=np.float32)
         else:
             self._norm_mean = None
@@ -269,9 +319,8 @@ class PhoenixDataset(Dataset):
         # Validazione dimensione normalize_stats vs dataset
         if self.samples and self._norm_mean is not None:
             try:
-                first = np.load(self.samples[0]["npy_path"])
-                feat_dim_ds = int(first.shape[1] if first.ndim == 2
-                                  else first.shape[1] * first.shape[2])
+                first = to_xyz(np.load(self.samples[0]["npy_path"], mmap_mode="r"))
+                feat_dim_ds = int(first.shape[1] * first.shape[2])
                 if self._norm_mean.shape[0] != feat_dim_ds:
                     print(
                         f"[PhoenixDataset] Warning: normalize_stats dim "
@@ -340,12 +389,12 @@ class PhoenixDataset(Dataset):
     def _apply_hand_relative_normalization(lm: Tensor) -> Tensor:
         """
         Esprime le coordinate x/y/z delle mani relativamente al polso (indice 0
-        di ciascuna mano). Il canale confidence rimane invariato.
+        di ciascuna mano).
 
         Args:
-            lm: Tensor di shape (T, 94, 4)
+            lm: Tensor di shape (T, 94, 3)
         Returns:
-            Tensor di shape (T, 94, 4) con mani wrist-relative.
+            Tensor di shape (T, 94, 3) con mani wrist-relative.
         """
         lm = lm.clone()
         # Polso sinistro: primo landmark del gruppo left_hand (indice 17 globale)
@@ -365,24 +414,12 @@ class PhoenixDataset(Dataset):
         sample = self.samples[idx]
 
         # ── Carica landmarks ──────────────────────────────────────────
-        lm = np.load(sample["npy_path"])          # (T, 94, 4) o (T, 376)
-        lm = torch.from_numpy(lm).float()
+        lm = to_xyz(np.load(sample["npy_path"]))  # (T, 94, 3)
+        lm = torch.from_numpy(np.ascontiguousarray(lm)).float()
 
-        # Normalizza a (T, 94, 4)
-        if lm.ndim == 2:
-            T = lm.shape[0]
-            if lm.shape[1] % N_DIMS != 0:
-                raise ValueError(
-                    f"Feature dim {lm.shape[1]} non divisibile per N_DIMS={N_DIMS} "
-                    f"in {sample['npy_path']}"
-                )
-            lm = lm.view(T, lm.shape[1] // N_DIMS, N_DIMS)
-        elif lm.ndim == 3:
-            pass  # già (T, N, 4)
-        else:
-            raise ValueError(
-                f"Shape non supportata {tuple(lm.shape)} in {sample['npy_path']}"
-            )
+        # Flip prima di clip/standardizzazione: solo qui x è ancora in [0, 1]
+        if self.hflip_prob > 0 and random.random() < self.hflip_prob:
+            lm = hflip_landmarks(lm)
 
         n_landmarks = lm.shape[1]
         feat_dim    = n_landmarks * N_DIMS
@@ -390,31 +427,19 @@ class PhoenixDataset(Dataset):
         # ── Clip coordinate al range [0, 1] ───────────────────────────
         # MediaPipe emette x, y, z già normalizzati per dimensione immagine,
         # ma possono occasionalmente sforare. La clip garantisce il range.
-        # Il canale confidence (dim 3) è già in [0, 1], non viene toccato.
-        lm[:, :, :3] = lm[:, :, :3].clamp(0.0, 1.0)
+        lm = lm.clamp(0.0, 1.0)
 
         # ── Troncamento temporale ─────────────────────────────────────
         if self.max_src_len and lm.shape[0] > self.max_src_len:
             lm = lm[: self.max_src_len]
 
-        # ── Standardizzazione per-feature (solo x/y/z) ───────────────
-        # Applica mean/std calcolati sul training set. La standardizzazione
-        # usa la rappresentazione flat ma maschera il canale confidence.
+        # ── Standardizzazione per-feature ─────────────────────────────
+        # Applica mean/std calcolati sul training set.
         if self._norm_mean is not None and self._norm_std is not None:
             T    = lm.shape[0]
-            flat = lm.view(T, feat_dim).numpy()                    # (T, 376)
+            flat = lm.view(T, feat_dim).numpy()                    # (T, 282)
             flat = (flat - self._norm_mean) / (self._norm_std + 1e-6)
             lm   = torch.from_numpy(flat).float().view(T, n_landmarks, N_DIMS)
-            # Ripristina il canale confidence al valore originale non standardizzato
-            # (già caricato prima della standardizzazione):
-            # Il canale conf è indice 3 → rimane quello prodotto dalla clip,
-            # ma viene sovrascritto dalla standardizzazione. Lo rimettiamo a posto.
-            lm_raw = torch.from_numpy(
-                np.load(sample["npy_path"]).astype(np.float32)
-            )
-            if lm_raw.ndim == 2:
-                lm_raw = lm_raw.view(T, n_landmarks, N_DIMS)
-            lm[:, :, 3] = lm_raw[: T, :, 3].clamp(0.0, 1.0)
 
         # ── Normalizzazione relativa alle mani ────────────────────────
         if self.use_hand_relative_norm:
@@ -432,7 +457,7 @@ class PhoenixDataset(Dataset):
         # ── Output shape sorgente ─────────────────────────────────────
         if self.flatten:
             T  = lm.shape[0]
-            lm = lm.view(T, feat_dim)              # (T, 376)
+            lm = lm.view(T, feat_dim)              # (T, 282)
 
         # ── Tokenizzazione target ─────────────────────────────────────
         tgt_ids = self.tokenizer.encode(sample["target"], add_special_tokens=True)
@@ -441,7 +466,7 @@ class PhoenixDataset(Dataset):
         tgt_ids = torch.tensor(tgt_ids, dtype=torch.long)
 
         return {
-            "src":      lm,        # (T, 376) o (T, 94, 4)
+            "src":      lm,        # (T, 282) o (T, 94, 3)
             "tgt":      tgt_ids,   # (L,)
             "name":     sample["name"],
             "target":   sample["target"],
@@ -627,7 +652,7 @@ def build_tokenizer(
 
 def _compute_landmark_stats(samples: list[dict]) -> tuple[np.ndarray, np.ndarray]:
     """
-    Calcola mean/std per-feature (shape: FEAT_DIM=376) sul dataset.
+    Calcola mean/std per-feature (shape: FEAT_DIM=282, solo x/y/z) sul dataset.
     Solo i frame validi (non-zero) contribuiscono alle statistiche.
     """
     ssum  = np.zeros(FEAT_DIM, dtype=np.float64)
@@ -635,9 +660,8 @@ def _compute_landmark_stats(samples: list[dict]) -> tuple[np.ndarray, np.ndarray
     count = 0
     for sample in samples:
         try:
-            arr = np.load(sample["npy_path"], mmap_mode="r").astype(np.float32)
-            if arr.ndim == 3:
-                arr = arr.reshape(arr.shape[0], -1)   # (T, 376)
+            arr = to_xyz(np.load(sample["npy_path"], mmap_mode="r")).astype(np.float32)
+            arr = arr.reshape(arr.shape[0], -1)   # (T, 282)
             ssum  += arr.sum(axis=0, dtype=np.float64)
             ssq   += (arr ** 2).sum(axis=0, dtype=np.float64)
             count += arr.shape[0]
@@ -678,6 +702,7 @@ def build_dataloaders(
     drop_last:           bool = False,
     use_hand_relative_norm: bool = True,
     flatten_landmarks:   bool = True,
+    train_hflip_prob:    float = 0.0,
     generator: Optional[torch.Generator] = None,
     worker_init_fn: Optional[Callable[[int], None]] = None,
 ) -> dict[str, DataLoader]:
@@ -739,6 +764,7 @@ def build_dataloaders(
         shuffle:  bool,
         subset_fraction: Optional[float],
         max_samples: Optional[int],
+        hflip_prob: float = 0.0,
     ) -> DataLoader:
         ds = PhoenixDataset(
             csv_path=csv_path,
@@ -756,6 +782,7 @@ def build_dataloaders(
             subset_fraction=subset_fraction,
             max_samples=max_samples,
             sample_seed=subset_seed,
+            hflip_prob=hflip_prob,
         )
 
         if use_bucketing:
@@ -797,6 +824,7 @@ def build_dataloaders(
             shuffle=True,
             subset_fraction=train_subset_fraction,
             max_samples=train_max_samples,
+            hflip_prob=train_hflip_prob,
         ),
         "val": _make_loader(
             val_csv, val_landmarks_dir,

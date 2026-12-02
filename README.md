@@ -205,7 +205,7 @@ The preprocessing pipeline includes:
 - matching each sample to its `.npy` landmark sequence;
 - clipping coordinate values to a valid range;
 - normalizing x/y/z values using statistics computed on the training split;
-- preserving the confidence channel, which remains in the range $[0,1]$;
+- dropping the confidence channel, so the model only sees x/y/z;
 - padding sequences within each batch;
 - tokenizing the target text into a word-level vocabulary.
 

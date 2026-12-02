@@ -73,6 +73,8 @@ def set_global_seed(seed: int) -> None:
     torch.cuda.manual_seed_all(seed)
     torch.backends.cudnn.deterministic = True   # [FIX 2]
     torch.backends.cudnn.benchmark = False       # [FIX 2]
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")  # richiesto da cuBLAS deterministico
+    torch.use_deterministic_algorithms(True)     # errore esplicito se un'op non è deterministica
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -56,6 +56,7 @@ try:
         SentenceTokenizer,
         collate_fn,
         build_tokenizer,
+        to_xyz,
     )
     from .models.transformer import SignLanguageTransformer
     from .two_stage import GlossToTextTransformer
@@ -67,6 +68,7 @@ except ImportError:  # pragma: no cover - fallback for direct script execution
         SentenceTokenizer,
         collate_fn,
         build_tokenizer,
+        to_xyz,
     )
     from transformer_only.models.transformer import SignLanguageTransformer
     from transformer_only.two_stage import GlossToTextTransformer
@@ -123,8 +125,9 @@ def _edit_distance(ref_words: list[str], hyp_words: list[str]) -> int:
 def compute_wer(predictions: list[str], references: list[str]) -> float:
     total_edits = total_words = 0
     for hyp, ref in zip(predictions, references):
-        ref_w = ref.strip().split()
-        hyp_w = hyp.strip().split()
+        # lower(): il tokenizer abbassa le ipotesi, i riferimenti CSV sono maiuscoli
+        ref_w = ref.strip().lower().split()
+        hyp_w = hyp.strip().lower().split()
         total_edits += _edit_distance(ref_w, hyp_w)
         total_words += len(ref_w)
     return total_edits / max(1, total_words)
@@ -277,14 +280,14 @@ def _resolve_model_cfg(cli_cfg: dict, ckpt_cfg: dict) -> dict:
     def _pick(key, default):
         return cli_cfg[key] if cli_cfg.get(key) is not None else ckpt_cfg.get(key, default)
     return {
-        "feat_dim":             _pick("feat_dim", 376),
+        "feat_dim":             _pick("feat_dim", 282),
         "d_model":              _pick("d_model", 512),
         "nhead":                _pick("nhead", 8),
         "num_enc_layers":       _pick("num_enc_layers", 3),
         "num_dec_layers":       _pick("num_dec_layers", 3),
         "dim_feedforward":      _pick("dim_feedforward", 1024),
         "dropout":              _pick("dropout", 0.1),
-        "max_src_len":          _pick("max_src_len", 256),
+        "max_src_len":          _pick("max_src_len", 512),
         "max_tgt_len":          _pick("max_tgt_len", 128),
         "label_smoothing":      _pick("label_smoothing", 0.1),
         "src_embedding_type":   _pick("src_embedding_type", "temporal_cnn"),
@@ -334,9 +337,8 @@ def _compute_landmark_stats(train_csv: str | Path, landmarks_dir: str | Path) ->
             if not npy.exists():
                 continue
             try:
-                arr = np.load(npy, mmap_mode="r").astype(np.float64)
-                if arr.ndim == 3:
-                    arr = arr.reshape(arr.shape[0], -1)
+                arr = to_xyz(np.load(npy, mmap_mode="r")).astype(np.float64)
+                arr = arr.reshape(arr.shape[0], -1)
             except Exception:
                 continue
             ssum  = arr.sum(0)      if ssum is None else ssum + arr.sum(0)

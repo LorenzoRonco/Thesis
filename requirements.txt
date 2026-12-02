@@ -1,17 +1,19 @@
-# Python dependencies for the landmark-based sign language translation pipeline
+# Python dependencies for the landmark-based sign language translation pipeline.
+# Versions are pinned for reproducibility: same seed + same versions + same GPU
+# model → bitwise-identical trained weights. Tested with Python 3.10, CUDA 13.0.
 
 # Deep learning
-torch>=2.0.0
+torch==2.14.1
 
 # Numerical computing
-numpy>=1.20.0
+numpy==2.2.6
 
 # Landmark extraction and visualization (scripts/)
-mediapipe>=0.10.33
-opencv-python>=4.5.0
+mediapipe==1.2.3
+opencv-python==5.1.0.95
 
 # Plots, training curves and attention heatmaps
-matplotlib>=3.3.0
+matplotlib==3.10.9
 
 # Tabular console output (scripts/inspect_landmarks.py)
-tabulate
+tabulate==0.10.0

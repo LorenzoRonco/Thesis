@@ -200,14 +200,14 @@ def main():
 
     ckpt_cfg = ckpt.get("cfg", {}) if isinstance(ckpt, dict) else {}
     model_cfg = {
-        "feat_dim": cfg.get("feat_dim", ckpt_cfg.get("feat_dim", 376)),
+        "feat_dim": cfg.get("feat_dim", ckpt_cfg.get("feat_dim", 282)),
         "d_model": cfg.get("d_model", ckpt_cfg.get("d_model", 512)),
         "nhead": cfg.get("nhead", ckpt_cfg.get("nhead", 8)),
         "num_enc_layers": cfg.get("num_enc_layers", ckpt_cfg.get("num_enc_layers", 3)),
         "num_dec_layers": cfg.get("num_dec_layers", ckpt_cfg.get("num_dec_layers", 3)),
         "dim_feedforward": cfg.get("dim_feedforward", ckpt_cfg.get("dim_feedforward", 1024)),
         "dropout": cfg.get("dropout", ckpt_cfg.get("dropout", 0.1)),
-        "max_src_len": cfg.get("max_src_len", ckpt_cfg.get("max_src_len", 256)),
+        "max_src_len": cfg.get("max_src_len", ckpt_cfg.get("max_src_len", 512)),
         "max_tgt_len": cfg.get("max_tgt_len", ckpt_cfg.get("max_tgt_len", 128)),
         "src_embedding_type": cfg.get("src_embedding_type", ckpt_cfg.get("src_embedding_type", "temporal_cnn")),
         "label_smoothing": cfg.get("label_smoothing", ckpt_cfg.get("label_smoothing", 0.1)),

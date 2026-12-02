@@ -8,7 +8,7 @@ Differenze rispetto al train How2Sign:
 - Loader: phoenix_loader (CSV pipe-separated, colonne name/video/orth/translation)
 - target_field: 'translation' (default) o 'orth' (gloss)
 - Nessuna augmentation (rimossa)
-- feat_dim: 376 (94 landmark × 4)
+- feat_dim: 282 (94 landmark × 3: x, y, z; la confidence è scartata dal loader)
 - Path dataset: dataset/PHOENIX-2014-T.train.corpus.csv / dataset/train
 
 Fix applicati rispetto alla versione originale:
@@ -68,10 +68,6 @@ def set_global_seed(seed: int) -> None:
     Fissa tutti i seed per garantire la riproducibilità completa.
     Chiamare PRIMA di creare qualsiasi oggetto (modello, loader, ecc.).
 
-    Nota: torch.use_deterministic_algorithms(True) è commentato perché alcune
-    operazioni CUDA (es. scatter usato nell'attenzione) non hanno implementazione
-    deterministica. Riabilitarlo solo se si vuole un errore esplicito anziché
-    risultati non deterministici su quelle operazioni specifiche.
     """
     random.seed(seed)
     np.random.seed(seed)
@@ -79,7 +75,8 @@ def set_global_seed(seed: int) -> None:
     torch.cuda.manual_seed_all(seed)
     torch.backends.cudnn.deterministic = True   # [FIX 2]
     torch.backends.cudnn.benchmark = False       # [FIX 2] — disabilita autotuning non deterministico
-    # torch.use_deterministic_algorithms(True)  # opzionale: forza errore su op non deterministiche
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")  # richiesto da cuBLAS deterministico
+    torch.use_deterministic_algorithms(True)     # errore esplicito se un'op non è deterministica
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -274,28 +271,29 @@ def _compute_loss(
         targets = [seq[~mask].to(torch.long) for seq, mask in zip(tgt_output, tgt_out_mask)]
         flat_targets = torch.cat(targets) if targets else torch.empty(0, dtype=torch.long, device=ce_logits.device)
         if flat_targets.numel() > 0:
+            # Su CPU perché la backward CTC su GPU non è deterministica
             ctc_loss = F.ctc_loss(
-                log_probs,
-                flat_targets,
-                input_lengths,
-                target_lengths,
+                log_probs.float().cpu(),
+                flat_targets.cpu(),
+                input_lengths.cpu(),
+                target_lengths.cpu(),
                 blank=blank_id,
                 zero_infinity=True,
-            )
+            ).to(ce_logits.device)
 
     total_loss = ce_loss + lambda_ctc * ctc_loss
     return _LossOutputs(loss=total_loss, ce_loss=ce_loss, ctc_loss=ctc_loss)
 
 
 def augment_landmarks(
-    src: Tensor,                  # (B, T, 376)
+    src: Tensor,                  # (B, T, 282)
     src_key_padding_mask: Tensor, # (B, T) True=pad
     noise_std: float   = 0.005,
     speed_min: float   = 0.8,
     speed_max: float   = 1.2,
     frame_drop: float  = 0.05,
-    hflip_prob: float  = 0.5,
 ) -> Tensor:
+    # Il flip orizzontale è nel dataset (PhoenixDataset.hflip_prob): qui x è già standardizzata.
     B, T, feat_dim = src.shape
     out = src.clone()
 
@@ -304,7 +302,7 @@ def augment_landmarks(
         real_len = int((~src_key_padding_mask[b]).sum().item())
         if real_len == 0:
             continue
-        seq = out[b, :real_len]   # (real_len, 376)
+        seq = out[b, :real_len]   # (real_len, 282)
 
         # 1. Rumore gaussiano (simula jitter di MediaPipe)
         if noise_std > 0:
@@ -331,13 +329,6 @@ def augment_landmarks(
             ).squeeze(0).T               # (new_len, F)
             real_len = new_len
 
-        # 4. Flip orizzontale (scambia mano sinistra ↔ destra)
-        # I landmark x sono normalizzati in [0,1]: x_flip = 1 - x
-        # Le coordinate x occupano i canali 0, 4, 8, ... (ogni landmark ha 4 valori: x,y,z,vis)
-        if random.random() < hflip_prob:
-            seq = seq.clone()
-            seq[:, 0::4] = 1.0 - seq[:, 0::4]   # flip coordinata x
-
         # Rimetti in out con zero-padding se più corto
         out[b] = 0.0
         copy_len = min(real_len, T)
@@ -363,7 +354,6 @@ def train_epoch(
     aug_speed_min: float = 1.0,
     aug_speed_max: float = 1.0,
     aug_frame_drop: float = 0.0,
-    aug_hflip_prob: float = 0.0,
 ) -> dict[str, float]:
     device = torch.device(device)
     model.train()
@@ -378,7 +368,7 @@ def train_epoch(
         optimizer.zero_grad(set_to_none=True)
 
         with torch.cuda.amp.autocast(enabled=use_amp):
-            if aug_noise_std > 0 or aug_frame_drop > 0 or aug_hflip_prob > 0:
+            if aug_noise_std > 0 or aug_frame_drop > 0:
                 batch["src"] = augment_landmarks(
                     batch["src"],
                     batch["src_key_padding_mask"],
@@ -386,7 +376,6 @@ def train_epoch(
                     speed_min=aug_speed_min,
                     speed_max=aug_speed_max,
                     frame_drop=aug_frame_drop,
-                    hflip_prob=aug_hflip_prob,
                 )
             logits = model(
                 src=batch["src"],
@@ -553,7 +542,7 @@ def main():
         "seed": 42,
 
         # Modello
-        "feat_dim":        376,   # 94 landmark × 4
+        "feat_dim":        282,   # 94 landmark × 3 (x, y, z)
         "d_model":         512,
         "nhead":           8,
         "num_enc_layers":  6,   # era 3: più layer = più capacità per pattern temporali complessi
@@ -561,7 +550,7 @@ def main():
         "dim_feedforward": 2048,  # era 1024: allineato a d_model×4 (standard transformer)
         "dropout":         0.3,
         "label_smoothing": 0.1,
-        "max_src_len":     256,
+        "max_src_len":     512,   # il video più lungo di PHOENIX-T train ha 475 frame
         "max_tgt_len":     128,
         "src_embedding_type": "temporal_cnn",
         "temporal_kernel_size": 5,
@@ -717,6 +706,7 @@ def main():
         drop_last=cfg["drop_last"],
         use_hand_relative_norm=cfg["use_hand_relative_norm"],
         flatten_landmarks=True,
+        train_hflip_prob=cfg.get("aug_hflip_prob", 0.0),
         # [FIX 3] Passa generator e worker_init_fn — se build_dataloaders li supporta
         # In caso contrario, applicarli manualmente al DataLoader restituito (vedi sotto)
         generator=dl_generator,
@@ -740,7 +730,7 @@ def main():
     zero_frames = total_frames = 0
     for sample in train_loader.dataset.samples:
         lm = np.load(sample["npy_path"])
-        zero_frames += int((lm == 0).all(axis=-1).sum())
+        zero_frames += int((lm.reshape(lm.shape[0], -1) == 0).all(axis=-1).sum())
         total_frames += lm.shape[0]
     zero_pct = 100.0 * zero_frames / max(1, total_frames)
     print(f"[TRAIN] Frame completamente zero: {zero_frames}/{total_frames} ({zero_pct:.2f}%)")
@@ -821,7 +811,6 @@ def main():
             aug_speed_min=cfg.get("aug_speed_min", 1.0),
             aug_speed_max=cfg.get("aug_speed_max", 1.0),
             aug_frame_drop=cfg.get("aug_frame_drop_prob", 0.0),
-            aug_hflip_prob=cfg.get("aug_hflip_prob", 0.0),
         )
 
         # Frequenza di validazione adattiva
