@@ -727,26 +727,20 @@ def evaluate_pipeline(cfg: dict) -> dict:
 
         # ── Stadio 1: landmark → gloss ────────
         with torch.no_grad():
-            # CTC decode: nessuna inserzione per costruzione (collasso blank+ripetizioni)
-            # Risolve il WER >100% senza richiedere retraining.
-            gloss_ids_list = model1.ctc_decode(
-                src,
-                src_key_padding_mask=src_mask,
-            )
-            # Fallback a beam search per campioni con CTC output vuoto
-            for i, ids in enumerate(gloss_ids_list):
-                if len(ids) == 0:
-                    src_i  = src[i:i+1]
-                    mask_i = src_mask[i:i+1] if src_mask is not None else None
-                    gloss_ids_list[i] = model1.beam_search(
-                        src_i,
-                        gloss_tokenizer.bos_id,
-                        gloss_tokenizer.eos_id,
-                        beam_size=4,
-                        max_len=cfg["max_decode_len"],
-                        length_penalty=1.5,
-                        src_key_padding_mask=mask_i,
-                    )
+            # Beam search del decoder (come in evaluate_stage1): in pipeline dà
+            # +1.5 BLEU-4 dev rispetto alle glosse della testa CTC.
+            gloss_ids_list = [
+                model1.beam_search(
+                    src[i:i+1],
+                    gloss_tokenizer.bos_id,
+                    gloss_tokenizer.eos_id,
+                    beam_size=4,
+                    max_len=cfg["max_decode_len"],
+                    length_penalty=1.5,
+                    src_key_padding_mask=src_mask[i:i+1] if src_mask is not None else None,
+                )
+                for i in range(B)
+            ]
 
         gloss_texts = decode_batch(gloss_ids_list, gloss_tokenizer)
         all_gloss_hyps.extend(gloss_texts)
