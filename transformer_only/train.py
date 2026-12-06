@@ -518,6 +518,7 @@ def main():
                         help="Cartella landmarks opzionale per il test finale")
     parser.add_argument("--run_test", action="store_true",
                         help="Esegue la valutazione sul set test dopo il training")
+    parser.add_argument("--output_dir", type=str, default=None)
     parser.add_argument("--seed", type=int, default=None,
                         help="Seed globale per la riproducibilità (default: 42)")
     args = parser.parse_args()
@@ -643,6 +644,8 @@ def main():
         cfg["run_test"] = True
     if args.seed is not None:
         cfg["seed"] = args.seed
+    if args.output_dir is not None:
+        cfg["output_dir"] = args.output_dir
 
     cli_overrides = {k: v for k, v in vars(args).items() if v is not None}
     if cli_overrides:

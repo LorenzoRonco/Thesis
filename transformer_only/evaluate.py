@@ -659,14 +659,18 @@ def evaluate_pipeline(cfg: dict) -> dict:
     stage2_dir      = Path(cfg.get("stage2_dir", "outputs/phoenix_stage2"))
     gloss_tokenizer = _load_tokenizer(cfg, tok_path=stage1_dir / "tokenizer.json",
                                       target_field="orth")
-    trans_tokenizer = _load_tokenizer(cfg, tok_path=stage2_dir / "tokenizer_trans.json",
-                                      target_field="translation")
-    print(f"[EVAL/PL] Tokenizer gloss: {gloss_tokenizer.vocab_size} | "
-          f"trans: {trans_tokenizer.vocab_size}")
-
     # Costruzione modelli
     model1, model_cfg, ckpt_cfg = _build_model1(cfg, device, gloss_tokenizer)
-    model2 = _build_model2(cfg, device, gloss_tokenizer, trans_tokenizer)
+    t5 = None
+    if cfg.get("stage2_t5"):   # Stage 2 pre-addestrato (mT5/ByT5) al posto del transformer custom
+        from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+        t5 = (AutoTokenizer.from_pretrained(cfg["stage2_t5"]),
+              AutoModelForSeq2SeqLM.from_pretrained(cfg["stage2_t5"]).to(device))
+        print(f"[EVAL/PL] Stage 2: {cfg['stage2_t5']}")
+    else:
+        trans_tokenizer = _load_tokenizer(cfg, tok_path=stage2_dir / "tokenizer_trans.json",
+                                          target_field="translation")
+        model2 = _build_model2(cfg, device, gloss_tokenizer, trans_tokenizer)
     data_weights = _resolve_data_weights(cfg, ckpt_cfg)
 
     # Stats normalizzazione per il Modello 1
@@ -745,6 +749,9 @@ def evaluate_pipeline(cfg: dict) -> dict:
         gloss_texts = decode_batch(gloss_ids_list, gloss_tokenizer)
         all_gloss_hyps.extend(gloss_texts)
         all_gloss_refs.extend(batch["targets"])   # gloss gold
+        if t5 is not None:   # le glosse predette si traducono tutte a fine loop
+            all_trans_refs.extend(trans_gold.get(name, "") for name in names)
+            continue
 
         # ── Padda gloss per Modello 2 ─────────
         gloss_with_special = [
@@ -795,6 +802,12 @@ def evaluate_pipeline(cfg: dict) -> dict:
         if (batch_idx + 1) % 20 == 0:
             print(f"[EVAL/PL] Batch {batch_idx+1}/{len(loader)} ...")
 
+    if t5 is not None:
+        from types import SimpleNamespace
+        from transformer_only.train_stage2_t5 import translate
+        all_trans_hyps = translate(t5[1], t5[0], [g.lower() for g in all_gloss_hyps],
+                                   SimpleNamespace(beam_size=4, length_penalty=1.0, max_len=256, eval_batch_size=32))
+
     wer_gloss    = compute_wer(all_gloss_hyps, all_gloss_refs)
     bleu_scores  = compute_bleu_scores(all_trans_hyps, all_trans_refs)
     rouge_scores = compute_rouge_scores(all_trans_hyps, all_trans_refs)
@@ -841,6 +854,8 @@ def main():
     # Modello 2
     parser.add_argument("--stage2_checkpoint",    type=str, default=None,
                         help="Checkpoint Modello 2 (gloss→translation)")
+    parser.add_argument("--stage2_t5",            type=str,   default=None,
+                        help="Cartella di un modello mT5/ByT5 (es. outputs/stage2_mt5-small/best) da usare come Stage 2")
     parser.add_argument("--stage2_dir",           type=str, default="outputs/phoenix_stage2",
                         help="Dir output Stage 2 (per tokenizer translation)")
 
@@ -875,6 +890,8 @@ def main():
 
     # Output
     parser.add_argument("--save_results",         type=str,   default=None)
+    parser.add_argument("--save_hyps",            type=str,   default=None,
+                        help="JSON con ipotesi e riferimenti, nell'ordine del CSV")
 
     args = parser.parse_args()
     cfg  = vars(args)
@@ -901,6 +918,10 @@ def main():
             results = evaluate_pipeline(cfg)
 
         _print_metrics(results, mode=cfg["mode"], num_examples=cfg["num_examples"])
+
+        if cfg.get("save_hyps"):
+            with open(cfg["save_hyps"], "w", encoding="utf-8") as f:
+                json.dump({"hyps": results["hyps"], "refs": results["refs"]}, f, ensure_ascii=False)
 
         if cfg.get("save_results"):
             save_path = Path(cfg["save_results"])

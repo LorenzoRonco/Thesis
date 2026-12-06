@@ -109,6 +109,8 @@ class GlossTranslationDataset(Dataset):
         trans_tokenizer: tokenizer per il campo 'translation'
         max_gloss_len:   lunghezza massima gloss (token)
         max_trans_len:   lunghezza massima traduzione (token)
+        gloss_noise:     (p_sub, p_del, p_ins) per gloss; simula gli errori dello
+                         Stage 1 sulle glosse in ingresso. None = glosse pulite.
     """
 
     def __init__(
@@ -118,13 +120,29 @@ class GlossTranslationDataset(Dataset):
         trans_tokenizer: SentenceTokenizer,
         max_gloss_len:   int = 64,
         max_trans_len:   int = 128,
+        gloss_noise:     tuple[float, float, float] | None = None,
     ):
+        self.gloss_noise = gloss_noise
         self.gloss_tok   = gloss_tokenizer
         self.trans_tok   = trans_tokenizer
         self.max_gloss   = max_gloss_len
         self.max_trans   = max_trans_len
         self.samples: list[dict] = []
         self._load(csv_path)
+        # Pool di token dal corpus: le glosse frequenti vengono pescate più spesso
+        self._noise_pool = [t for x in self.samples
+                            for t in self.gloss_tok.encode(x["orth"], add_special_tokens=False)]
+
+    def _corrupt(self, ids: list[int]) -> list[int]:
+        p_sub, p_del, p_ins = self.gloss_noise
+        out = []
+        for t in ids:
+            r = random.random()
+            if r >= p_del:
+                out.append(random.choice(self._noise_pool) if r < p_del + p_sub else t)
+            if random.random() < p_ins:
+                out.append(random.choice(self._noise_pool))
+        return out or ids
 
     def _load(self, csv_path: str | Path):
         skipped = 0
@@ -150,6 +168,8 @@ class GlossTranslationDataset(Dataset):
 
         # Gloss: fonte
         gloss_ids = self.gloss_tok.encode(s["orth"], add_special_tokens=True)
+        if self.gloss_noise:
+            gloss_ids = [gloss_ids[0]] + self._corrupt(gloss_ids[1:-1]) + [gloss_ids[-1]]
         if len(gloss_ids) > self.max_gloss:
             gloss_ids = gloss_ids[: self.max_gloss - 1] + [self.gloss_tok.eos_id]
 
@@ -348,6 +368,10 @@ def main():
                         help="CSV opzionale da usare per il test finale")
     parser.add_argument("--run_test", action="store_true",
                         help="Esegue la valutazione sul set test dopo il training")
+    parser.add_argument("--output_dir", type=str,   default=None)
+    parser.add_argument("--gloss_noise", type=float, nargs=3, default=None,
+                        metavar=("P_SUB", "P_DEL", "P_INS"),
+                        help="Rumore sulle glosse di training (es. 0.29 0.07 0.07 = errori Stage 1 su dev)")
     parser.add_argument("--seed",       type=int,   default=None,
                         help="Seed globale per la riproducibilità (default: 42)")
     parser.add_argument("--early_stage_val_interval", type=int, default=None,
@@ -404,6 +428,9 @@ def main():
         "early_stage_end_epoch":        20,
         "post_early_stage_val_interval": 1,
         "max_decode_len":               128,
+
+        # Rumore sulle glosse di training (p_sub, p_del, p_ins); None = disattivo
+        "gloss_noise": None,
     }
 
     # Override da CLI
@@ -416,6 +443,8 @@ def main():
     if args.test_csv is not None:   cfg["test_csv"]          = args.test_csv
     if args.run_test:               cfg["run_test"]          = True
     if args.seed is not None:       cfg["seed"]              = args.seed
+    if args.output_dir is not None: cfg["output_dir"]        = args.output_dir
+    if args.gloss_noise is not None: cfg["gloss_noise"]      = tuple(args.gloss_noise)
     if args.early_stage_val_interval is not None:
         cfg["early_stage_val_interval"] = args.early_stage_val_interval
     if args.early_stage_end_epoch is not None:
@@ -476,6 +505,7 @@ def main():
     train_ds = GlossTranslationDataset(
         cfg["train_csv"], gloss_tokenizer, trans_tokenizer,
         max_gloss_len=cfg["max_gloss_len"], max_trans_len=cfg["max_trans_len"],
+        gloss_noise=cfg["gloss_noise"],
     )
     val_ds = GlossTranslationDataset(
         cfg["val_csv"], gloss_tokenizer, trans_tokenizer,

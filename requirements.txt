@@ -17,3 +17,6 @@ matplotlib==3.10.9
 
 # Tabular console output (scripts/inspect_landmarks.py)
 tabulate==0.10.0
+transformers==5.20.2
+sentencepiece==0.2.3
+protobuf==7.36.2
