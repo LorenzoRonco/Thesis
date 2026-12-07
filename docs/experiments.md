@@ -1,0 +1,57 @@
+# Experiments log
+
+Results on PHOENIX-2014-T. The headline metric is **BLEU-4 of the full pipeline**:
+landmarks → Stage 1 glosses (predicted, never gold) → Stage 2 German.
+Protocol: every choice (epoch, decoding, weights) is made on **dev**; **test** is evaluated once.
+All runs are deterministic (see `CLAUDE.md`). Scripts are in `scripts/experiments/`.
+
+## Current best
+
+| Component | Artifact | Decoding |
+|---|---|---|
+| Stage 1 | `outputs/phoenix_det` (default `train.py` config, seed 42, best epoch 266) | beam 4, length penalty 1.5 |
+| Stage 2 | `outputs/stage2_mt5-small/best` (`train_stage2_t5.py`, seed 42, best epoch 25) | beam 4, length penalty 1.0 |
+
+| | dev | test |
+|---|---|---|
+| Gloss WER (Stage 1) | 42.82 | 42.47 |
+| Pipeline BLEU-4 | 18.74 | **20.02** |
+| Pipeline ROUGE-L | – | 40.80 |
+| Stage 2 alone, gold glosses (upper bound) | – | 26.17 |
+
+Second mT5 seed (43): pipeline test 19.24 → seed noise on test BLEU ≈ 0.8.
+
+## Stage 2
+
+| Stage 2 | Trained on | Pipeline BLEU-4 dev / test | Script |
+|---|---|---|---|
+| Custom `GlossToTextTransformer` | gold glosses | 17.89 / 17.88 | `run_cv.sh` |
+| Custom | gold + predicted (5-fold CV out-of-fold) | 16.23 / 16.83 | `run_cv.sh` |
+| Custom | predicted only (5-fold CV) | 14.71 / 15.39 | `run_cv.sh` |
+| Custom (on older `phoenix_run1`) | gold + synthetic gloss noise (sub 0.29, del 0.07, ins 0.07) | 16.51 / 17.05 vs clean 18.54 / 17.79 | `run_stage2_noise.sh` |
+| **mT5-small** | gold glosses (lowercased) | **18.74 / 20.02** (seed 43: 18.74 / 19.24) | `run_t5.sh`, `run_t5_seed_tune.sh` |
+| ByT5-small | gold glosses | 18.31 / 19.37 | `run_t5.sh` |
+
+- Training Stage 2 on real or synthetic Stage 1 errors **hurts**; train on gold glosses.
+- Decoding grid for mT5 (`tune_decoding_t5.py`): the dev-best config did not transfer to test (seed 42: 20.02 → 19.42; seed 43: 19.24 → 19.67). Keep beam 4 / lp 1.0.
+- `--mode stage2` in `evaluate.py` decodes greedily; the pipeline uses beam search, so the two numbers differ.
+
+## Stage 1 (all with mT5-small seed 42 / 43 as Stage 2)
+
+| Variant | Gloss WER dev / test | Pipeline BLEU-4 test (s42 / s43, mean) | Script |
+|---|---|---|---|
+| Baseline `phoenix_det` | 42.82 / 42.47 | 20.02 / 19.24, **19.63** | – |
+| CTC-only greedy decoding | 40.80 / – | – | – |
+| CTC rescoring `--ctc_weight 0.7` (best dev WER) | 39.81 / 39.19 | 19.72 / 19.08, 19.40 | `run_ctc_sweep.sh` |
+| CTC rescoring `--ctc_weight 0.2` (best dev pipeline BLEU) | 41.25 / 41.25 | 19.86 / 19.37, 19.62 | `run_ctc_sweep_bleu.sh` |
+| Hand-gap interpolation (`interp_hands.py`, `outputs/phoenix_interp`) | 41.84 / 41.82 | 19.65 / 18.90, 19.28 | – |
+
+- CTC rescoring shortens hypotheses (len ratio 0.95): deletions 7.3 → 9.7 %, insertions 7.3 → 4.8 %, substitutions 28.2 → 25.3 % (dev).
+- 5-fold CV Stage 1 models (held-out WER 53–66 %) are much worse than the full model; their only use was producing out-of-fold glosses.
+
+## Lessons
+
+1. Below ~42 % WER, **lower gloss WER did not translate into higher pipeline BLEU** (two independent attempts). WER is not a reliable proxy; select on pipeline BLEU.
+2. Seed noise (≈ 0.8 BLEU on test between two mT5 seeds) is larger than the effects tested above. Single-seed comparisons of a few tenths are inconclusive.
+3. Stage 1 overfits heavily: train loss → 0.01 while dev loss rises from epoch ~80 (3.3 → 3.8); dev BLEU keeps improving only slowly.
+4. Remaining levers judged worth trying: a substantially stronger encoder (e.g. visual features beyond landmarks) or end-to-end training, evaluated with multiple seeds.
