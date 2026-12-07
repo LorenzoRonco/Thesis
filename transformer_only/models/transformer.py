@@ -686,14 +686,30 @@ class SignLanguageTransformer(nn.Module):
         max_len:              int  = 128,
         length_penalty:       float = 0.6,
         src_key_padding_mask: Tensor | None = None,
+        ctc_weight:           float = 0.0,
     ) -> list[int]:
         """
         Beam search per singolo esempio.
         Ritorna la sequenza di token id migliore.
+        ctc_weight > 0: le ipotesi finali sono riordinate con
+        (1 - w) * logP_decoder + w * logP_CTC (rescoring con la testa CTC).
         """
         assert src.size(0) == 1, "beam_search accetta un solo esempio alla volta"
         device = src.device
-        memory = self.encode(src, src_key_padding_mask)   # (1, T, d_model)
+        memory, ctc_logits = self.encode(src, src_key_padding_mask, return_ctc_logits=True)
+        T_real = ctc_logits.size(1) if src_key_padding_mask is None else int((~src_key_padding_mask[0]).sum())
+        # Su CPU come nel training: la CTC su GPU non è deterministica
+        ctc_lp = ctc_logits[0, :T_real].float().log_softmax(-1).cpu().unsqueeze(1)   # (T, 1, V+1)
+
+        def final_score(hyp: tuple[float, list[int]]) -> float:
+            score, seq = hyp
+            if ctc_weight > 0:
+                # La CTC è addestrata su tgt_output, che termina con <eos>
+                tgt = seq[1:] if seq[-1] == eos_id else seq[1:] + [eos_id]
+                ctc = -F.ctc_loss(ctc_lp, torch.tensor([tgt]), [T_real], [len(tgt)],
+                                  blank=self.ctc_blank, reduction="sum").item()
+                score = (1 - ctc_weight) * score + ctc_weight * ctc
+            return score / (max(1, (len(seq) - 1)) ** length_penalty)
 
         # Beam: lista di (score, [token_ids])
         beams: list[tuple[float, list[int]]] = [(0.0, [bos_id])]
@@ -732,14 +748,20 @@ class SignLanguageTransformer(nn.Module):
             beams = candidates[:beam_size]
 
         completed += [(s, seq) for s, seq in beams if seq[-1] != eos_id]
+        if ctc_weight > 0:
+            # Candidata in più: l'uscita CTC greedy, valutata anche dal decoder (teacher forcing)
+            best_path = torch.unique_consecutive(ctc_lp[:, 0].argmax(-1)).tolist()
+            g = [t for t in best_path if t not in (self.ctc_blank, bos_id, eos_id)]
+            ys = torch.tensor([[bos_id] + g + [eos_id]], device=device)
+            dec_out, _ = self.decoder(tgt=self.tgt_embed(ys[:, :-1]), memory=memory,
+                                      tgt_mask=self._make_causal_mask(ys.size(1) - 1, device),
+                                      memory_key_padding_mask=src_key_padding_mask)
+            logp = F.log_softmax(self.output_proj(dec_out), dim=-1).gather(-1, ys[:, 1:, None]).sum().item()
+            completed.append((logp, ys[0].tolist()))
         if not completed:
             return []
         # Final sort: use length excluding <bos> to compute length-penalty correctly.
-        completed.sort(
-            key=lambda x: x[0] / (max(1, (len(x[1]) - 1)) ** length_penalty),
-            reverse=True,
-        )
-        best_seq = completed[0][1]
+        best_seq = max(completed, key=final_score)[1]
         # Rimuovi <bos> e <eos>
         return [t for t in best_seq if t not in (bos_id, eos_id)]
 

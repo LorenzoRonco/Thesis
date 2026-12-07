@@ -520,6 +520,7 @@ def evaluate_stage1(cfg: dict) -> dict:
                 max_len=128,
                 length_penalty=1.5,
                 src_key_padding_mask=mask_i,
+                ctc_weight=cfg.get("ctc_weight", 0.0),
             )
             hyps.append(best_ids)
 
@@ -742,6 +743,7 @@ def evaluate_pipeline(cfg: dict) -> dict:
                     max_len=cfg["max_decode_len"],
                     length_penalty=1.5,
                     src_key_padding_mask=src_mask[i:i+1] if src_mask is not None else None,
+                    ctc_weight=cfg.get("ctc_weight", 0.0),
                 )
                 for i in range(B)
             ]
@@ -879,6 +881,8 @@ def main():
     parser.add_argument("--batch_size",           type=int,   default=8)
     parser.add_argument("--num_workers",          type=int,   default=4)
     parser.add_argument("--max_decode_len",       type=int,   default=128)
+    parser.add_argument("--ctc_weight",           type=float, default=0.0,
+                        help="Stage 1: peso della testa CTC nel rescoring delle ipotesi del beam (0 = solo decoder)")
     parser.add_argument("--num_examples",         type=int,   default=5)
     parser.add_argument("--device",               type=str,   default="cuda")
     parser.add_argument("--use_amp",              action="store_true")
