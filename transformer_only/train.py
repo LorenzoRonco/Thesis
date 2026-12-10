@@ -519,6 +519,8 @@ def main():
     parser.add_argument("--run_test", action="store_true",
                         help="Esegue la valutazione sul set test dopo il training")
     parser.add_argument("--output_dir", type=str, default=None)
+    parser.add_argument("--hflip_prob", type=float, default=None,
+                        help="Probabilità di specchiare un'intera frase in training (default 0.5, 0 = mai)")
     parser.add_argument("--seed", type=int, default=None,
                         help="Seed globale per la riproducibilità (default: 42)")
     args = parser.parse_args()
@@ -646,6 +648,8 @@ def main():
         cfg["seed"] = args.seed
     if args.output_dir is not None:
         cfg["output_dir"] = args.output_dir
+    if args.hflip_prob is not None:
+        cfg["aug_hflip_prob"] = args.hflip_prob
 
     cli_overrides = {k: v for k, v in vars(args).items() if v is not None}
     if cli_overrides:
@@ -749,6 +753,10 @@ def main():
             print(f"  [{i:02d}] name={names[i]} | "
                   f"src_len={int(src_lens[i])} | tgt_len={int(tgt_lens[i])}")
             print(f"       tgt=\"{targets[i]}\"")
+
+    # feat_dim dai dati: dipende dal layout dei landmark (94 o 127 punti × x, y, z)
+    first = np.load(train_loader.dataset.samples[0]["npy_path"], mmap_mode="r")
+    cfg["feat_dim"] = int(first.shape[1]) * 3
 
     # ─────── Modello ──────────────────────────────────────
     print("[TRAIN] Costruzione modello...")

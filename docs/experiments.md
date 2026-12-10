@@ -45,8 +45,11 @@ Second mT5 seed (43): pipeline test 19.24 → seed noise on test BLEU ≈ 0.8.
 | CTC rescoring `--ctc_weight 0.7` (best dev WER) | 39.81 / 39.19 | 19.72 / 19.08, 19.40 | `run_ctc_sweep.sh` |
 | CTC rescoring `--ctc_weight 0.2` (best dev pipeline BLEU) | 41.25 / 41.25 | 19.86 / 19.37, 19.62 | `run_ctc_sweep_bleu.sh` |
 | Hand-gap interpolation (`interp_hands.py`, `outputs/phoenix_interp`) | 41.84 / 41.82 | 19.65 / 18.90, 19.28 | – |
+| Layout 127 (Google-style, `--raw` + `raw_layouts.py`), hflip 0.5 (`phoenix_l127_s42`) | 43.41 / 44.21 | 19.66 / 18.68, 19.17 | `run_layouts.sh` |
+| **Layout 127, no hflip** `--hflip_prob 0` (`phoenix_l127_noflip_s42`) | **38.87 / 38.48** | **21.07** / 19.92, **20.50** | `run_layouts.sh` |
 
 - CTC rescoring shortens hypotheses (len ratio 0.95): deletions 7.3 → 9.7 %, insertions 7.3 → 4.8 %, substitutions 28.2 → 25.3 % (dev).
+- Layout 127 pipeline BLEU-4 dev (s42 / s43): hflip 19.27 / 19.31, no hflip **19.69 / 19.60** (baseline dev 18.74 with s42). Single Stage 1 seed (42); layout and hflip are confounded (94-point no-hflip not run). Sentence mirroring hurts: −0.4 dev, −1.3 test mean.
 - 5-fold CV Stage 1 models (held-out WER 53–66 %) are much worse than the full model; their only use was producing out-of-fold glosses.
 
 ## Lessons

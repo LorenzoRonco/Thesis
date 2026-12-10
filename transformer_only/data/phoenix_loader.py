@@ -11,6 +11,8 @@ Struttura su disco:
       name | video | start | end | speaker | orth | translation
 
 Landmark layout su disco (94 punti × 4 dimensioni [x, y, z, conf]).
+Il layout si riconosce dal numero di punti del file: 94 (sotto) o 127 (LAYOUT_127,
+stile Google, ottenuto da un'estrazione --raw con transformer_only.raw_layouts).
 Il canale conf viene scartato al caricamento: il modello riceve solo [x, y, z].
   [ 0-16]  pose upper body (17 pt)
   [17-37]  left hand       (21 pt)
@@ -94,19 +96,58 @@ def _hflip_permutation() -> list[int]:
 HFLIP_PERM = _hflip_permutation()
 
 
+# ── Layout 127 (stile Google): corpo 6 | mano sx 21 | mano dx 21 | viso 79 ──
+# Indici nell'output MediaPipe completo (corpo 33 punti, face mesh 478 con iridi).
+POSE_127 = [11, 12, 13, 14, 15, 16]                       # spalle, gomiti, polsi
+FACE_127 = (
+    [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146]  # labbra esterne
+    + [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95]  # labbra interne
+    + [70, 63, 105, 66, 107, 46, 53, 52, 65, 55]          # sopracciglio sx (sopra, sotto)
+    + [300, 293, 334, 296, 336, 276, 283, 282, 295, 285]  # sopracciglio dx (sopra, sotto)
+    + [33, 159, 133, 145, 263, 386, 362, 374]             # occhi: angoli, palpebra sopra/sotto
+    + [468, 473]                                          # iridi
+    + [1, 98, 327]                                        # naso: punta, narici
+    + [9]                                                 # fronte
+    + [132, 150, 152, 379, 361]                           # mascella
+)
+# Coppie speculari della face mesh (verificate riflettendo il viso 3D sul piano mediano);
+# i punti assenti (0, 17, 13, 14, 1, 9, 152) stanno sulla linea mediana.
+_FACE_MIRROR_PAIRS = [
+    (61, 291), (185, 409), (40, 270), (39, 269), (37, 267), (84, 314), (181, 405), (91, 321), (146, 375),
+    (78, 308), (191, 415), (80, 310), (81, 311), (82, 312), (87, 317), (178, 402), (88, 318), (95, 324),
+    (70, 300), (63, 293), (105, 334), (66, 296), (107, 336), (46, 276), (53, 283), (52, 282), (65, 295), (55, 285),
+    (33, 263), (159, 386), (133, 362), (145, 374), (468, 473), (98, 327), (132, 361), (150, 379),
+]
+
+
+def _hflip_permutation_127() -> list[int]:
+    mirror = {a: b for a, b in _FACE_MIRROR_PAIRS} | {b: a for a, b in _FACE_MIRROR_PAIRS}
+    face = [6 + 42 + FACE_127.index(mirror.get(i, i)) for i in FACE_127]
+    return [1, 0, 3, 2, 5, 4] + list(range(27, 48)) + list(range(6, 27)) + face
+
+
+HFLIP_PERM_127 = _hflip_permutation_127()
+
+# n. punti → (n. punti corpo, permutazione del flip). Ordine sempre: corpo | mano sx | mano dx | viso
+LAYOUTS = {94: (17, HFLIP_PERM), 127: (6, HFLIP_PERM_127)}
+
+
+def layout_slices(n_landmarks: int) -> tuple[slice, slice, slice, slice]:
+    """(corpo, mano sx, mano dx, viso) per il layout con n_landmarks punti."""
+    p = LAYOUTS[n_landmarks][0]
+    return slice(0, p), slice(p, p + 21), slice(p + 21, p + 42), slice(p + 42, n_landmarks)
+
+
 def hflip_landmarks(lm: Tensor) -> Tensor:
-    """Specchia (T, 94, 3) in coordinate MediaPipe grezze: x → 1-x e scambio sx↔dx.
+    """Specchia (T, N, 3) in coordinate MediaPipe grezze: x → 1-x e scambio sx↔dx.
     I landmark non rilevati (tutti 0) restano a 0."""
     detected = lm.abs().sum(-1) > 0
     lm = lm.clone()
     lm[..., 0] = torch.where(detected, 1.0 - lm[..., 0], lm[..., 0])
-    return lm[:, HFLIP_PERM]
+    return lm[:, LAYOUTS[lm.shape[1]][1]]
 
 
-POSE_SLICE       = slice(0,  17)
-LEFT_HAND_SLICE  = slice(17, 38)
-RIGHT_HAND_SLICE = slice(38, 59)
-FACE_SLICE       = slice(59, 94)
+POSE_SLICE, LEFT_HAND_SLICE, RIGHT_HAND_SLICE, FACE_SLICE = layout_slices(N_LANDMARKS)
 
 
 # ─────────────────────────────────────────────
@@ -397,13 +438,13 @@ class PhoenixDataset(Dataset):
             Tensor di shape (T, 94, 3) con mani wrist-relative.
         """
         lm = lm.clone()
-        # Polso sinistro: primo landmark del gruppo left_hand (indice 17 globale)
-        left_wrist  = lm[:, LEFT_HAND_SLICE.start : LEFT_HAND_SLICE.start + 1, :3]
-        # Polso destro: primo landmark del gruppo right_hand (indice 38 globale)
-        right_wrist = lm[:, RIGHT_HAND_SLICE.start : RIGHT_HAND_SLICE.start + 1, :3]
+        _, left, right, _ = layout_slices(lm.shape[1])
+        # Polso: primo landmark di ciascuna mano
+        left_wrist  = lm[:, left.start : left.start + 1, :3]
+        right_wrist = lm[:, right.start : right.start + 1, :3]
 
-        lm[:, LEFT_HAND_SLICE,  :3] -= left_wrist
-        lm[:, RIGHT_HAND_SLICE, :3] -= right_wrist
+        lm[:, left,  :3] -= left_wrist
+        lm[:, right, :3] -= right_wrist
         return lm
 
     # ── __len__ / __getitem__ ─────────────────────────────────────────
@@ -446,13 +487,14 @@ class PhoenixDataset(Dataset):
             lm = self._apply_hand_relative_normalization(lm)
 
         # ── Pesi per gruppo di landmark ───────────────────────────────
+        pose_s, left_s, right_s, face_s = layout_slices(n_landmarks)
         if self.pose_weight != 1.0:
-            lm[:, POSE_SLICE,  :] *= self.pose_weight
+            lm[:, pose_s,  :] *= self.pose_weight
         if self.hand_weight != 1.0:
-            lm[:, LEFT_HAND_SLICE,  :] *= self.hand_weight
-            lm[:, RIGHT_HAND_SLICE, :] *= self.hand_weight
+            lm[:, left_s,  :] *= self.hand_weight
+            lm[:, right_s, :] *= self.hand_weight
         if self.face_weight != 1.0:
-            lm[:, FACE_SLICE, :] *= self.face_weight
+            lm[:, face_s, :] *= self.face_weight
 
         # ── Output shape sorgente ─────────────────────────────────────
         if self.flatten:
@@ -652,11 +694,9 @@ def build_tokenizer(
 
 def _compute_landmark_stats(samples: list[dict]) -> tuple[np.ndarray, np.ndarray]:
     """
-    Calcola mean/std per-feature (shape: FEAT_DIM=282, solo x/y/z) sul dataset.
-    Solo i frame validi (non-zero) contribuiscono alle statistiche.
+    Calcola mean/std per-feature (shape: n. punti × 3, solo x/y/z) sul dataset.
     """
-    ssum  = np.zeros(FEAT_DIM, dtype=np.float64)
-    ssq   = np.zeros(FEAT_DIM, dtype=np.float64)
+    ssum  = ssq = 0.0
     count = 0
     for sample in samples:
         try:

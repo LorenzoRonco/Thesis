@@ -17,6 +17,13 @@ Output landmark layout (94 points total):
 
 Each landmark is stored as [x, y, z, confidence] → shape per frame: (94, 4).
 Final output per sentence: numpy array of shape (num_frames, 94, 4).
+
+With --raw everything MediaPipe returns is kept, no averaging (RAW_LANDMARKS points):
+  Indices   0-32   → pose (33 pts, confidence = visibility)
+  Indices  33-53   → left hand (21 pts)
+  Indices  54-74   → right hand (21 pts)
+  Indices  75-552  → face mesh (478 pts incl. irises, confidence = 1)
+Any subset (e.g. the 94-point layout) can then be selected without re-extracting.
 """
 
 from collections import defaultdict
@@ -61,6 +68,9 @@ RIGHT_EYE_LANDMARKS = 8
 NOSE_LANDMARKS = 1           # just the tip
 LEFT_EYEBROW_LANDMARKS = 3   # averaged from eyebrow points
 RIGHT_EYEBROW_LANDMARKS = 3
+
+RAW_POSE, RAW_FACE = 33, 478
+RAW_LANDMARKS = RAW_POSE + LEFT_HAND_LANDMARKS + RIGHT_HAND_LANDMARKS + RAW_FACE  # = 553
 
 TOTAL_LANDMARKS = (
     POSE_LANDMARKS + LEFT_HAND_LANDMARKS + RIGHT_HAND_LANDMARKS +
@@ -167,7 +177,9 @@ def _pick_face_points(
 class LandmarkExtractor:
     """Extract 94 holistic landmarks from a single image using MediaPipe Tasks."""
 
-    def __init__(self, confidence_threshold: float = 0.5, model_path=None):
+    def __init__(self, confidence_threshold: float = 0.5, model_path=None, raw: bool = False):
+        self.raw = raw
+        self.n_points = RAW_LANDMARKS if raw else TOTAL_LANDMARKS
         self.confidence_threshold = confidence_threshold
         self.model_path = self._resolve_model_path(model_path)
 
@@ -249,7 +261,7 @@ class LandmarkExtractor:
                 all_landmarks.append(frame_lm)
             else:
                 # Keep a zero frame so temporal alignment is preserved
-                all_landmarks.append(np.zeros((TOTAL_LANDMARKS, 4), dtype=np.float32))
+                all_landmarks.append(np.zeros((self.n_points, 4), dtype=np.float32))
 
         if not all_landmarks:
             return None
@@ -293,6 +305,8 @@ class LandmarkExtractor:
           [88-90]  left eyebrow (3 pts)
           [91-93]  right eyebrow (3 pts)
         """
+        if self.raw:
+            return self._extract_frame_raw(results)
         landmarks = []
 
         # ── Pose (upper body, indices 0-16) ──────────────────────────
@@ -346,6 +360,21 @@ class LandmarkExtractor:
         arr = np.array(landmarks, dtype=np.float32)
         assert arr.shape == (TOTAL_LANDMARKS, 4), (
             f"Expected ({TOTAL_LANDMARKS}, 4), got {arr.shape}"
+        )
+        return arr
+
+    def _extract_frame_raw(self, results) -> np.ndarray:
+        """All points, no averaging: pose 33 | left hand 21 | right hand 21 | face 478."""
+        L = self._as_landmark_list
+        face = L(results.face_landmarks)
+        assert not face or len(face) == RAW_FACE, f"face mesh with {len(face)} points"
+        arr = np.array(
+            self._extract_points(L(results.pose_landmarks), RAW_POSE, "visibility")
+            + self._extract_points(L(results.left_hand_landmarks), LEFT_HAND_LANDMARKS, "presence")
+            + self._extract_points(L(results.right_hand_landmarks), RIGHT_HAND_LANDMARKS, "presence")
+            # face landmarks have no per-point confidence: 1 when detected, like the 94 layout
+            + [[lm.x, lm.y, lm.z, 1.0] for lm in face] + [[0.0, 0.0, 0.0, 0.0]] * (RAW_FACE - len(face)),
+            dtype=np.float32,
         )
         return arr
 
@@ -426,6 +455,8 @@ def process_corpus(
     model_path=None,
     num_sentences: int | None = None,
     skip_existing: bool = True,
+    raw: bool = False,
+    shard: tuple[int, int] = (0, 1),
 ):
     """
     Process every sentence in the corpus CSV.
@@ -439,6 +470,7 @@ def process_corpus(
     rows = read_corpus_csv(csv_path)
     if num_sentences is not None:
         rows = rows[:num_sentences]
+    rows = rows[shard[0]::shard[1]]
 
     stats: dict = defaultdict(int)
     stats["total"] = len(rows)
@@ -465,7 +497,7 @@ def process_corpus(
 
         # Recreate extractor per sentence to avoid any internal state issues
         try:
-            extractor = LandmarkExtractor(model_path=model_path)
+            extractor = LandmarkExtractor(model_path=model_path, raw=raw)
         except Exception as exc:
             logger.error("Failed to init extractor for %s: %s", name, exc)
             stats["failed"] += 1
@@ -551,6 +583,10 @@ def main():
         default=None,
         help="Where to save .npy files (default: dataset/landmarks_<split>)",
     )
+    parser.add_argument("--raw", action="store_true",
+                        help=f"Save all {RAW_LANDMARKS} MediaPipe points (no averaging)")
+    parser.add_argument("--shard", type=str, default="0/1",
+                        help="i/N: process only sentences i, i+N, ... (run N processes in parallel)")
     args = parser.parse_args()
 
     root_dir = Path(__file__).resolve().parent.parent
@@ -584,6 +620,8 @@ def main():
         model_path=args.model_path,
         num_sentences=args.num_sentences,
         skip_existing=not args.no_skip,
+        raw=args.raw,
+        shard=tuple(int(x) for x in args.shard.split("/")),
     )
 
 
