@@ -49,10 +49,11 @@ Second mT5 seed (43): pipeline test 19.24 → seed noise on test BLEU ≈ 0.8.
 | **Layout 127, no hflip** `--hflip_prob 0` (`phoenix_l127_noflip_s42`) | **38.87 / 38.48** | **21.07** / 19.92, **20.50** | `run_layouts.sh` |
 | **Layout 127, no hflip, Stage 1 seed 43** (`phoenix_l127_noflip_s43`) | **37.41 / 37.80** | **21.31** / 20.57, **20.94** | `run_layouts_queue.sh` |
 | Layout 94, no hflip (`phoenix_94_noflip_s42`) | 37.43 / 39.59 | 20.38 / 19.35, 19.87 | `run_layouts_queue.sh` |
+| Layout 94, no hflip, Stage 1 seed 43 (`phoenix_94_noflip_s43`) | 38.71 / 40.01 | 21.14 / 20.09, 20.62 | `run_layouts.sh` |
 
 - CTC rescoring shortens hypotheses (len ratio 0.95): deletions 7.3 → 9.7 %, insertions 7.3 → 4.8 %, substitutions 28.2 → 25.3 % (dev).
-- Pipeline BLEU-4 dev (mT5 s42 / s43): baseline 18.74 / –; 127 hflip 19.27 / 19.31; 127 no hflip 19.69 / 19.60 (Stage 1 s42), 19.69 / 19.76 (s43); 94 no hflip 19.39 / 19.82.
-- **Turning off sentence mirroring (`--hflip_prob 0`) is the main gain** (≈ +0.9 dev over baseline, both layouts). Layout 127 vs 94 without hflip: equal on dev (19.65 vs 19.61), +0.6 on test mean with one seed, within noise. Layout 127 no hflip over 2 Stage 1 × 2 mT5 seeds: test mean **20.72** (baseline 19.63).
+- Pipeline BLEU-4 dev (mT5 s42 / s43): baseline 18.74 / –; 127 hflip 19.27 / 19.31; 127 no hflip 19.69 / 19.60 (Stage 1 s42), 19.69 / 19.76 (s43); 94 no hflip 19.39 / 19.82 (s42), 19.56 / 19.76 (s43).
+- **Turning off sentence mirroring (`--hflip_prob 0`) is the main gain** (≈ +0.9 dev over baseline, both layouts). Layout 127 vs 94 without hflip, mean over 2 × 2 seeds: dev 19.69 vs 19.63 (tie, mixed per pair), test 20.72 vs 20.24 (127 ahead in all 4 seed pairs, +0.17 to +0.69). On dev the layout is not a demonstrated gain. Layout 127 no hflip over 2 Stage 1 × 2 mT5 seeds: test mean **20.72** (baseline 19.63).
 - 5-fold CV Stage 1 models (held-out WER 53–66 %) are much worse than the full model; their only use was producing out-of-fold glosses.
 
 ## Lessons
