@@ -6,7 +6,7 @@ Sign2Gloss2Text cascade. Stage 1 (`transformer_only/train.py`): landmarks → gl
 `train_stage2.py` or a fine-tuned mT5 (`train_stage2_t5.py`, current best).
 
 - Commands, flags and scripts: `docs/usage.md`. Results, failed attempts and lessons: `docs/experiments.md` — read it before proposing experiments.
-- Current best: Stage 1 `outputs/phoenix_det` + mT5-small `outputs/stage2_mt5-small/best` → pipeline BLEU-4 test 20.02.
+- Current best: Stage 1 layout 127 without hflip (`outputs/phoenix_l127_noflip_s42`, `_s43`, data `dataset/landmarks_l127_*`) + mT5-small `outputs/stage2_mt5-small/best` → pipeline BLEU-4 test 21.07 / 21.31 (mean over 2×2 seeds 20.72). Previous: `outputs/phoenix_det` 20.02.
 - `dataset/`, `outputs/`, `logs/` are gitignored: on a fresh machine data and checkpoints must be re-extracted/retrained (`scripts/extract_landmarks.py`, `scripts/experiments/`).
 
 ## Rules

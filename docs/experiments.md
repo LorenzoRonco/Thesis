@@ -9,15 +9,15 @@ All runs are deterministic (see `CLAUDE.md`). Scripts are in `scripts/experiment
 
 | Component | Artifact | Decoding |
 |---|---|---|
-| Stage 1 | `outputs/phoenix_det` (default `train.py` config, seed 42, best epoch 266) | beam 4, length penalty 1.5 |
+| Stage 1 | `outputs/phoenix_l127_noflip_s42` / `_s43` (layout 127, `--hflip_prob 0`, data `dataset/landmarks_l127_*`, `run_layouts.sh`) | beam 4, length penalty 1.5 |
 | Stage 2 | `outputs/stage2_mt5-small/best` (`train_stage2_t5.py`, seed 42, best epoch 25) | beam 4, length penalty 1.0 |
 
-| | dev | test |
-|---|---|---|
-| Gloss WER (Stage 1) | 42.82 | 42.47 |
-| Pipeline BLEU-4 | 18.74 | **20.02** |
-| Pipeline ROUGE-L | – | 40.80 |
-| Stage 2 alone, gold glosses (upper bound) | – | 26.17 |
+| Stage 1 seed | Gloss WER dev / test | Pipeline BLEU-4 dev / test (mT5 s42) | test (mT5 s43) |
+|---|---|---|---|
+| 42 | 38.87 / 38.48 | 19.69 / 21.07 | 19.92 |
+| 43 | 37.41 / 37.80 | 19.69 / **21.31** | 20.57 |
+
+Mean over 2 × 2 seeds: test **20.72**. Previous best `outputs/phoenix_det` (layout 94, hflip 0.5): WER 42.82 / 42.47, pipeline BLEU-4 dev 18.74, test 20.02 (ROUGE-L 40.80); Stage 2 alone on gold glosses (upper bound) 26.17.
 
 Second mT5 seed (43): pipeline test 19.24 → seed noise on test BLEU ≈ 0.8.
 
@@ -47,9 +47,12 @@ Second mT5 seed (43): pipeline test 19.24 → seed noise on test BLEU ≈ 0.8.
 | Hand-gap interpolation (`interp_hands.py`, `outputs/phoenix_interp`) | 41.84 / 41.82 | 19.65 / 18.90, 19.28 | – |
 | Layout 127 (Google-style, `--raw` + `raw_layouts.py`), hflip 0.5 (`phoenix_l127_s42`) | 43.41 / 44.21 | 19.66 / 18.68, 19.17 | `run_layouts.sh` |
 | **Layout 127, no hflip** `--hflip_prob 0` (`phoenix_l127_noflip_s42`) | **38.87 / 38.48** | **21.07** / 19.92, **20.50** | `run_layouts.sh` |
+| **Layout 127, no hflip, Stage 1 seed 43** (`phoenix_l127_noflip_s43`) | **37.41 / 37.80** | **21.31** / 20.57, **20.94** | `run_layouts_queue.sh` |
+| Layout 94, no hflip (`phoenix_94_noflip_s42`) | 37.43 / 39.59 | 20.38 / 19.35, 19.87 | `run_layouts_queue.sh` |
 
 - CTC rescoring shortens hypotheses (len ratio 0.95): deletions 7.3 → 9.7 %, insertions 7.3 → 4.8 %, substitutions 28.2 → 25.3 % (dev).
-- Layout 127 pipeline BLEU-4 dev (s42 / s43): hflip 19.27 / 19.31, no hflip **19.69 / 19.60** (baseline dev 18.74 with s42). Single Stage 1 seed (42); layout and hflip are confounded (94-point no-hflip not run). Sentence mirroring hurts: −0.4 dev, −1.3 test mean.
+- Pipeline BLEU-4 dev (mT5 s42 / s43): baseline 18.74 / –; 127 hflip 19.27 / 19.31; 127 no hflip 19.69 / 19.60 (Stage 1 s42), 19.69 / 19.76 (s43); 94 no hflip 19.39 / 19.82.
+- **Turning off sentence mirroring (`--hflip_prob 0`) is the main gain** (≈ +0.9 dev over baseline, both layouts). Layout 127 vs 94 without hflip: equal on dev (19.65 vs 19.61), +0.6 on test mean with one seed, within noise. Layout 127 no hflip over 2 Stage 1 × 2 mT5 seeds: test mean **20.72** (baseline 19.63).
 - 5-fold CV Stage 1 models (held-out WER 53–66 %) are much worse than the full model; their only use was producing out-of-fold glosses.
 
 ## Lessons

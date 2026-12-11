@@ -1,30 +1,29 @@
 #!/bin/bash
-# Layout 127 (stile Google) con e senza specchiamento delle frasi, stessa estrazione e stesso seed.
-# Richiede dataset/landmarks_raw_* (scripts/experiments/extract_raw.sh).
+# Stage 1 con layout di landmark diversi, con e senza specchiamento delle frasi, + valutazione pipeline.
+# RUNS = "nome:cartella_landmark:hflip_prob ..." (cartella dataset/<prefisso>_{train,dev,test}).
+# Il layout 127 richiede dataset/landmarks_raw_* (scripts/experiments/extract_raw.sh).
+#   SEED=43 RUNS="l127_noflip:landmarks_l127:0.0" scripts/experiments/run_layouts.sh
 set -e
 cd "$(dirname "$0")/../.." && mkdir -p logs
 PY=.venv/bin/python
 SEED=${SEED:-42}
+RUNS=${RUNS:-"l127:landmarks_l127:0.5 l127_noflip:landmarks_l127:0.0"}
 
-for L in 127; do for s in train dev test; do
-  [ -d dataset/landmarks_l${L}_$s ] || $PY -m transformer_only.raw_layouts $L dataset/landmarks_raw_$s dataset/landmarks_l${L}_$s
-done; done
+for s in train dev test; do
+  [ -d dataset/landmarks_l127_$s ] || $PY -m transformer_only.raw_layouts 127 dataset/landmarks_raw_$s dataset/landmarks_l127_$s
+done
 
-s1() {  # nome hflip_prob
-  out=outputs/phoenix_$1_s$SEED
-  [ -f $out/last.pt ] && return 0
-  $PY -u -m transformer_only.train --seed $SEED --output_dir $out --hflip_prob $2 \
-    --train_landmarks_dir dataset/landmarks_l127_train --val_landmarks_dir dataset/landmarks_l127_dev > logs/train_s1_$1_s$SEED.log 2>&1
-}
 # uno alla volta: in parallelo servirebbe expandable_segments (rotto con driver/NVML disallineati)
-s1 l127 0.5
-s1 l127_noflip 0.0
+for run in $RUNS; do IFS=: read R D F <<< "$run"
+  out=outputs/phoenix_${R}_s$SEED
+  [ -f $out/last.pt ] || $PY -u -m transformer_only.train --seed $SEED --output_dir $out --hflip_prob $F \
+    --train_landmarks_dir dataset/${D}_train --val_landmarks_dir dataset/${D}_dev > logs/train_s1_${R}_s$SEED.log 2>&1
+done
 
-for R in l127 l127_noflip; do L=127; for m in mt5-small mt5-small_s43; do for s in dev test; do
+for run in $RUNS; do IFS=: read R D F <<< "$run"; for m in mt5-small mt5-small_s43; do for s in dev test; do
   $PY -u -m transformer_only.evaluate --mode pipeline \
     --checkpoint outputs/phoenix_${R}_s$SEED/best.pt --stage1_dir outputs/phoenix_${R}_s$SEED --stage2_t5 outputs/stage2_$m/best \
-    --val_csv dataset/PHOENIX-2014-T.$s.corpus.csv --landmarks_dir dataset/landmarks_l${L}_$s \
-    --train_csv dataset/PHOENIX-2014-T.train.corpus.csv --train_landmarks_dir dataset/landmarks_l${L}_train \
+    --val_csv dataset/PHOENIX-2014-T.$s.corpus.csv --landmarks_dir dataset/${D}_$s \
+    --train_csv dataset/PHOENIX-2014-T.train.corpus.csv --train_landmarks_dir dataset/${D}_train \
     > logs/eval_pipeline_${R}_s${SEED}_${m}_$s.log 2>&1
-done; done; done
-grep -H "WER gloss\|BLEU-4" logs/eval_pipeline_l*_s${SEED}_*.log
+done; done; grep -H "WER gloss\|BLEU-4" logs/eval_pipeline_${R}_s${SEED}_*.log; done
