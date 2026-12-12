@@ -8,6 +8,7 @@ cd "$(dirname "$0")/../.." && mkdir -p logs
 PY=.venv/bin/python
 SEED=${SEED:-42}
 RUNS=${RUNS:-"l127:landmarks_l127:0.5 l127_noflip:landmarks_l127:0.0"}
+# EXTRA: flag aggiuntivi per train.py (es. EXTRA=--aug_fix_mask)
 
 for s in train dev test; do
   [ -d dataset/landmarks_l127_$s ] || $PY -m transformer_only.raw_layouts 127 dataset/landmarks_raw_$s dataset/landmarks_l127_$s
@@ -17,7 +18,7 @@ done
 for run in $RUNS; do IFS=: read R D F <<< "$run"
   out=outputs/phoenix_${R}_s$SEED
   [ -f $out/last.pt ] || $PY -u -m transformer_only.train --seed $SEED --output_dir $out --hflip_prob $F \
-    --train_landmarks_dir dataset/${D}_train --val_landmarks_dir dataset/${D}_dev > logs/train_s1_${R}_s$SEED.log 2>&1
+    --train_landmarks_dir dataset/${D}_train --val_landmarks_dir dataset/${D}_dev $EXTRA > logs/train_s1_${R}_s$SEED.log 2>&1
 done
 
 for run in $RUNS; do IFS=: read R D F <<< "$run"; for m in mt5-small mt5-small_s43; do for s in dev test; do

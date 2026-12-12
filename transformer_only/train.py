@@ -292,17 +292,19 @@ def augment_landmarks(
     speed_min: float   = 0.8,
     speed_max: float   = 1.2,
     frame_drop: float  = 0.05,
-) -> Tensor:
+) -> tuple[Tensor, Tensor]:
+    """Restituisce (src aumentato, nuove lunghezze reali (B,)): frame drop e speed cambiano la durata."""
     # Il flip orizzontale è nel dataset (PhoenixDataset.hflip_prob): qui x è già standardizzata.
     B, T, feat_dim = src.shape
     out = src.clone()
+    lengths = (~src_key_padding_mask).sum(dim=1)
 
     for b in range(B):
         # Identifica i frame reali (non padding)
         real_len = int((~src_key_padding_mask[b]).sum().item())
         if real_len == 0:
             continue
-        seq = out[b, :real_len]   # (real_len, 282)
+        seq = out[b, :real_len].clone()   # copia: out[b] viene azzerato sotto
 
         # 1. Rumore gaussiano (simula jitter di MediaPipe)
         if noise_std > 0:
@@ -333,8 +335,9 @@ def augment_landmarks(
         out[b] = 0.0
         copy_len = min(real_len, T)
         out[b, :copy_len] = seq[:copy_len]
+        lengths[b] = copy_len
 
-    return out
+    return out, lengths
 
 
 def train_epoch(
@@ -354,6 +357,7 @@ def train_epoch(
     aug_speed_min: float = 1.0,
     aug_speed_max: float = 1.0,
     aug_frame_drop: float = 0.0,
+    aug_fix_mask: bool = False,
 ) -> dict[str, float]:
     device = torch.device(device)
     model.train()
@@ -369,7 +373,7 @@ def train_epoch(
 
         with torch.cuda.amp.autocast(enabled=use_amp):
             if aug_noise_std > 0 or aug_frame_drop > 0:
-                batch["src"] = augment_landmarks(
+                batch["src"], new_lens = augment_landmarks(
                     batch["src"],
                     batch["src_key_padding_mask"],
                     noise_std=aug_noise_std,
@@ -377,6 +381,9 @@ def train_epoch(
                     speed_max=aug_speed_max,
                     frame_drop=aug_frame_drop,
                 )
+                if aug_fix_mask:  # senza: la maschera resta quella pre-augmentation (comportamento storico, bug)
+                    T = batch["src"].shape[1]
+                    batch["src_key_padding_mask"] = torch.arange(T, device=new_lens.device)[None] >= new_lens[:, None]
             logits = model(
                 src=batch["src"],
                 tgt_input=batch["tgt_input"],
@@ -519,6 +526,8 @@ def main():
     parser.add_argument("--run_test", action="store_true",
                         help="Esegue la valutazione sul set test dopo il training")
     parser.add_argument("--output_dir", type=str, default=None)
+    parser.add_argument("--aug_fix_mask", action="store_true", default=None,
+                        help="Aggiorna la maschera di padding dopo frame drop/speed perturbation (default: no, comportamento storico)")
     parser.add_argument("--hflip_prob", type=float, default=None,
                         help="Probabilità di specchiare un'intera frase in training (default 0.5, 0 = mai)")
     parser.add_argument("--seed", type=int, default=None,
@@ -650,6 +659,8 @@ def main():
         cfg["output_dir"] = args.output_dir
     if args.hflip_prob is not None:
         cfg["aug_hflip_prob"] = args.hflip_prob
+    if args.aug_fix_mask:
+        cfg["aug_fix_mask"] = True
 
     cli_overrides = {k: v for k, v in vars(args).items() if v is not None}
     if cli_overrides:
@@ -822,6 +833,7 @@ def main():
             aug_speed_min=cfg.get("aug_speed_min", 1.0),
             aug_speed_max=cfg.get("aug_speed_max", 1.0),
             aug_frame_drop=cfg.get("aug_frame_drop_prob", 0.0),
+            aug_fix_mask=cfg.get("aug_fix_mask", False),
         )
 
         # Frequenza di validazione adattiva
