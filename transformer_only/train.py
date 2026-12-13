@@ -528,6 +528,8 @@ def main():
     parser.add_argument("--output_dir", type=str, default=None)
     parser.add_argument("--aug_fix_mask", action="store_true", default=None,
                         help="Aggiorna la maschera di padding dopo frame drop/speed perturbation (default: no, comportamento storico)")
+    parser.add_argument("--stats_valid_only", action="store_true", default=None,
+                        help="Mean/std solo sui punti rilevati e punti mancanti a 0 dopo la standardizzazione (default: no)")
     parser.add_argument("--hflip_prob", type=float, default=None,
                         help="Probabilità di specchiare un'intera frase in training (default 0.5, 0 = mai)")
     parser.add_argument("--seed", type=int, default=None,
@@ -661,6 +663,8 @@ def main():
         cfg["aug_hflip_prob"] = args.hflip_prob
     if args.aug_fix_mask:
         cfg["aug_fix_mask"] = True
+    if args.stats_valid_only:
+        cfg["stats_valid_only"] = True
 
     cli_overrides = {k: v for k, v in vars(args).items() if v is not None}
     if cli_overrides:
@@ -725,6 +729,7 @@ def main():
         use_hand_relative_norm=cfg["use_hand_relative_norm"],
         flatten_landmarks=True,
         train_hflip_prob=cfg.get("aug_hflip_prob", 0.0),
+        stats_valid_only=cfg.get("stats_valid_only", False),
         # [FIX 3] Passa generator e worker_init_fn — se build_dataloaders li supporta
         # In caso contrario, applicarli manualmente al DataLoader restituito (vedi sotto)
         generator=dl_generator,

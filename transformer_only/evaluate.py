@@ -57,6 +57,7 @@ try:
         collate_fn,
         build_tokenizer,
         to_xyz,
+        _compute_landmark_stats as _loader_landmark_stats,
     )
     from .models.transformer import SignLanguageTransformer
     from .two_stage import GlossToTextTransformer
@@ -69,6 +70,7 @@ except ImportError:  # pragma: no cover - fallback for direct script execution
         collate_fn,
         build_tokenizer,
         to_xyz,
+        _compute_landmark_stats as _loader_landmark_stats,
     )
     from transformer_only.models.transformer import SignLanguageTransformer
     from transformer_only.two_stage import GlossToTextTransformer
@@ -322,11 +324,16 @@ def _resolve_data_weights(cli_cfg: dict, ckpt_cfg: dict) -> dict:
     }
 
 
-def _compute_landmark_stats(train_csv: str | Path, landmarks_dir: str | Path) -> dict | None:
+def _compute_landmark_stats(train_csv: str | Path, landmarks_dir: str | Path, valid_only: bool = False) -> dict | None:
     train_csv     = Path(train_csv)
     landmarks_dir = Path(landmarks_dir)
     if not train_csv.exists() or not landmarks_dir.exists():
         return None
+    if valid_only:  # stesso calcolo del training (phoenix_loader), solo punti rilevati
+        with open(train_csv, newline="", encoding="utf-8") as f:
+            npys = [landmarks_dir / f"{r['name'].strip()}_landmarks.npy" for r in csv.DictReader(f, delimiter="|")]
+        mean, std = _loader_landmark_stats([{"npy_path": str(p)} for p in npys if p.exists()], valid_only=True)
+        return {"mean": mean, "std": std}
     ssum = ssq = None
     count = 0
     with open(train_csv, newline="", encoding="utf-8") as f:
@@ -471,7 +478,7 @@ def evaluate_stage1(cfg: dict) -> dict:
     train_lm_dir = cfg.get("train_landmarks_dir") or ckpt_cfg.get("train_landmarks_dir")
     if train_csv and train_lm_dir:
         print("[EVAL/S1] Calcolo stats normalizzazione...")
-        normalize_stats = _compute_landmark_stats(train_csv, train_lm_dir)
+        normalize_stats = _compute_landmark_stats(train_csv, train_lm_dir, ckpt_cfg.get("stats_valid_only", False))
 
     # Dataset: target = gloss (orth)
     dataset = PhoenixDataset(
@@ -487,6 +494,7 @@ def evaluate_stage1(cfg: dict) -> dict:
         face_weight=data_weights["face_weight"],
         normalize_stats=normalize_stats,
         use_hand_relative_norm=ckpt_cfg.get("use_hand_relative_norm", True),
+        zero_missing=ckpt_cfg.get("stats_valid_only", False),
     )
     print(f"[EVAL/S1] Dataset: {len(dataset)} campioni")
 
@@ -680,7 +688,7 @@ def evaluate_pipeline(cfg: dict) -> dict:
     train_lm_dir = cfg.get("train_landmarks_dir") or ckpt_cfg.get("train_landmarks_dir")
     if train_csv and train_lm_dir:
         print("[EVAL/PL] Calcolo stats normalizzazione...")
-        normalize_stats = _compute_landmark_stats(train_csv, train_lm_dir)
+        normalize_stats = _compute_landmark_stats(train_csv, train_lm_dir, ckpt_cfg.get("stats_valid_only", False))
 
     # Dataset: usiamo target_field='orth' per avere i gloss gold come riferimento
     # e leggiamo le translation gold separatamente dal CSV
@@ -697,6 +705,7 @@ def evaluate_pipeline(cfg: dict) -> dict:
         face_weight=data_weights["face_weight"],
         normalize_stats=normalize_stats,
         use_hand_relative_norm=ckpt_cfg.get("use_hand_relative_norm", True),
+        zero_missing=ckpt_cfg.get("stats_valid_only", False),
     )
 
     # Legge anche le translation gold per la valutazione finale

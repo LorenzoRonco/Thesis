@@ -9,15 +9,15 @@ All runs are deterministic (see `CLAUDE.md`). Scripts are in `scripts/experiment
 
 | Component | Artifact | Decoding |
 |---|---|---|
-| Stage 1 | `outputs/phoenix_l127_noflip_s42` / `_s43` (layout 127, `--hflip_prob 0`, data `dataset/landmarks_l127_*`, `run_layouts.sh`) | beam 4, length penalty 1.5 |
+| Stage 1 | `outputs/phoenix_l127_noflip_validstats_s42` / `_s43` (layout 127, `--hflip_prob 0 --aug_fix_mask --stats_valid_only`, data `dataset/landmarks_l127_*`, `run_validstats.sh`) | beam 4, length penalty 1.5 |
 | Stage 2 | `outputs/stage2_mt5-small/best` (`train_stage2_t5.py`, seed 42, best epoch 25) | beam 4, length penalty 1.0 |
 
-| Stage 1 seed | Gloss WER dev / test | Pipeline BLEU-4 dev / test (mT5 s42) | test (mT5 s43) |
+| Stage 1 seed | Gloss WER dev / test | Pipeline BLEU-4 dev (mT5 s42 / s43) | test (mT5 s42 / s43) |
 |---|---|---|---|
-| 42 | 38.87 / 38.48 | 19.69 / 21.07 | 19.92 |
-| 43 | 37.41 / 37.80 | 19.69 / **21.31** | 20.57 |
+| 42 | 35.43 / 36.14 | 20.65 / 20.63 | 21.34 / 20.49 |
+| 43 | 34.50 / 35.58 | 20.97 / 21.34 | **21.70** / 21.15 |
 
-Mean over 2 × 2 seeds: test **20.72**. Previous best `outputs/phoenix_det` (layout 94, hflip 0.5): WER 42.82 / 42.47, pipeline BLEU-4 dev 18.74, test 20.02 (ROUGE-L 40.80); Stage 2 alone on gold glosses (upper bound) 26.17.
+Mean over 2 × 2 seeds: dev **20.90**, test **21.17**. Previous best: layout 127 no hflip (`phoenix_l127_noflip_s42/_s43`) dev 19.69, test 20.72; original baseline `outputs/phoenix_det` (layout 94, hflip 0.5): WER 42.82 / 42.47, pipeline BLEU-4 dev 18.74, test 20.02 (ROUGE-L 40.80); Stage 2 alone on gold glosses (upper bound) 26.17.
 
 Second mT5 seed (43): pipeline test 19.24 → seed noise on test BLEU ≈ 0.8.
 
@@ -52,12 +52,15 @@ Second mT5 seed (43): pipeline test 19.24 → seed noise on test BLEU ≈ 0.8.
 | Layout 94, no hflip, Stage 1 seed 43 (`phoenix_94_noflip_s43`) | 38.71 / 40.01 | 21.14 / 20.09, 20.62 | `run_layouts.sh` |
 | Layout 127, no hflip, `--aug_fix_mask`, Stage 1 seed 42 (`phoenix_l127_noflip_fixmask_s42`) | 39.30 / 39.21 | 21.51 / 20.22, 20.87 | `run_fixmask.sh` |
 | Layout 127, no hflip, `--aug_fix_mask`, Stage 1 seed 43 (`phoenix_l127_noflip_fixmask_s43`) | 38.85 / 39.92 | 20.38 / 19.77, 20.08 | `run_fixmask.sh` |
+| **+ `--stats_valid_only`, Stage 1 seed 42** (`phoenix_l127_noflip_validstats_s42`) | **35.43 / 36.14** | 21.34 / 20.49, 20.92 | `run_validstats.sh` |
+| **+ `--stats_valid_only`, Stage 1 seed 43** (`phoenix_l127_noflip_validstats_s43`) | **34.50 / 35.58** | **21.70** / 21.15, **21.43** | `run_validstats.sh` |
 
 - CTC rescoring shortens hypotheses (len ratio 0.95): deletions 7.3 → 9.7 %, insertions 7.3 → 4.8 %, substitutions 28.2 → 25.3 % (dev).
 - Pipeline BLEU-4 dev (mT5 s42 / s43): baseline 18.74 / –; 127 hflip 19.27 / 19.31; 127 no hflip 19.69 / 19.60 (Stage 1 s42), 19.69 / 19.76 (s43); 94 no hflip 19.39 / 19.82 (s42), 19.56 / 19.76 (s43).
 - **Turning off sentence mirroring (`--hflip_prob 0`) is the main gain** (≈ +0.9 dev over baseline, both layouts). Layout 127 vs 94 without hflip, mean over 2 × 2 seeds: dev 19.69 vs 19.63 (tie, mixed per pair), test 20.72 vs 20.24 (127 ahead in all 4 seed pairs, +0.17 to +0.69). On dev the layout is not a demonstrated gain. Layout 127 no hflip over 2 Stage 1 × 2 mT5 seeds: test mean **20.72** (baseline 19.63).
 - **Padding-mask bug in `augment_landmarks`** (fixed behind `--aug_fix_mask`, default off): after speed perturbation / frame drop the padding mask (and CTC input lengths) kept the pre-augmentation length, so slowed-down sentences lost up to their last 20 % to the mask and sped-up ones got unmasked zero frames. Fixing it on layout 127 no hflip, 2 × 2 seeds: dev 19.82 vs 19.69 (+0.13; per pair +0.14, +0.30, +0.27, −0.18), test 20.47 vs 20.72 (−0.25), gloss WER dev 39.08 vs 38.14. **Neutral, within noise**: the bug was not what limited BLEU. Kept the fix available, best not changed.
-- Other augmentation findings (not yet tested): Gaussian noise `aug_noise_std` 0.005 is added after standardization (features have std ≈ 1), so it is ≈ 0.5 % of a std, practically a no-op; `_compute_landmark_stats` includes undetected (all-zero) landmarks in mean/std.
+- **Normalization stats included undetected landmarks** (all-zero points, 28 % of layout-127 points on dev, mostly hands): mean/std were skewed (left-hand x: mean 0.44 / std 0.29 vs 0.62 / 0.087 over detected frames only), so real hand motion used ~1/3 of the scale. `--stats_valid_only` (default off) computes mean/std per point over detected frames only and sets missing points to 0 (= mean) after standardization; `evaluate.py` reads the flag from the checkpoint. Against `--aug_fix_mask` runs, 2 × 2 seeds: **dev 20.90 vs 19.82 (+1.08, positive in all 4 pairs, +0.73 to +1.76)**, test 21.17 vs 20.47 (+0.70), gloss WER dev 34.97 vs 39.08. **Largest single gain so far.**
+- Not yet tested: Gaussian noise `aug_noise_std` 0.005 is added after standardization (features have std ≈ 1), so it is ≈ 0.5 % of a std, practically a no-op. With `--stats_valid_only` a missing point and a point at the mean position look the same (both 0): a presence indicator is a possible follow-up.
 - 5-fold CV Stage 1 models (held-out WER 53–66 %) are much worse than the full model; their only use was producing out-of-fold glosses.
 
 ## Lessons

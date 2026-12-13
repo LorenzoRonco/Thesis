@@ -324,8 +324,10 @@ class PhoenixDataset(Dataset):
         max_samples: Optional[int] = None,
         sample_seed: int = 42,
         hflip_prob: float = 0.0,
+        zero_missing: bool = False,
     ):
         self.hflip_prob      = hflip_prob
+        self.zero_missing    = zero_missing   # punti non rilevati → 0 dopo la standardizzazione
         self.landmarks_dir   = Path(landmarks_dir)
         self.tokenizer       = tokenizer
         self.target_field    = target_field
@@ -473,6 +475,7 @@ class PhoenixDataset(Dataset):
         # ── Troncamento temporale ─────────────────────────────────────
         if self.max_src_len and lm.shape[0] > self.max_src_len:
             lm = lm[: self.max_src_len]
+        missing = lm.abs().sum(-1) == 0   # (T, N) punti non rilevati (prima della clip)
 
         # ── Standardizzazione per-feature ─────────────────────────────
         # Applica mean/std calcolati sul training set.
@@ -481,6 +484,8 @@ class PhoenixDataset(Dataset):
             flat = lm.view(T, feat_dim).numpy()                    # (T, 282)
             flat = (flat - self._norm_mean) / (self._norm_std + 1e-6)
             lm   = torch.from_numpy(flat).float().view(T, n_landmarks, N_DIMS)
+            if self.zero_missing:
+                lm[missing] = 0.0
 
         # ── Normalizzazione relativa alle mani ────────────────────────
         if self.use_hand_relative_norm:
@@ -692,23 +697,27 @@ def build_tokenizer(
     return tokenizer
 
 
-def _compute_landmark_stats(samples: list[dict]) -> tuple[np.ndarray, np.ndarray]:
+def _compute_landmark_stats(samples: list[dict], valid_only: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """
     Calcola mean/std per-feature (shape: n. punti × 3, solo x/y/z) sul dataset.
+    valid_only: per ogni punto contano solo i frame in cui è rilevato (non tutto 0).
     """
     ssum  = ssq = 0.0
     count = 0
     for sample in samples:
         try:
             arr = to_xyz(np.load(sample["npy_path"], mmap_mode="r")).astype(np.float32)
+            n = (np.repeat(np.abs(arr).sum(-1) > 0, 3, axis=1) if valid_only
+                 else np.ones((arr.shape[0], arr.shape[1] * 3), bool))   # (T, 282) frame validi
             arr = arr.reshape(arr.shape[0], -1)   # (T, 282)
-            ssum  += arr.sum(axis=0, dtype=np.float64)
+            ssum  += arr.sum(axis=0, dtype=np.float64)   # i punti mancanti valgono 0: non sommano
             ssq   += (arr ** 2).sum(axis=0, dtype=np.float64)
-            count += arr.shape[0]
+            count += n.sum(axis=0) if valid_only else arr.shape[0]
         except Exception:
             continue
-    if count == 0:
+    if np.all(count == 0):
         raise RuntimeError("Nessun frame valido trovato per il calcolo delle stats")
+    count = np.maximum(count, 1)
     mean = (ssum / count).astype(np.float32)
     var  = (ssq / count - (ssum / count) ** 2).astype(np.float32)
     std  = np.sqrt(np.maximum(var, 1e-12))
@@ -743,6 +752,7 @@ def build_dataloaders(
     use_hand_relative_norm: bool = True,
     flatten_landmarks:   bool = True,
     train_hflip_prob:    float = 0.0,
+    stats_valid_only:    bool = False,
     generator: Optional[torch.Generator] = None,
     worker_init_fn: Optional[Callable[[int], None]] = None,
 ) -> dict[str, DataLoader]:
@@ -780,7 +790,7 @@ def build_dataloaders(
                 f"[build_dataloaders] Calcolo stats normalizzazione "
                 f"su {len(train_samples)} file..."
             )
-            mean, std = _compute_landmark_stats(train_samples)
+            mean, std = _compute_landmark_stats(train_samples, valid_only=stats_valid_only)
             normalize_stats = {"mean": mean, "std": std}
             print("[build_dataloaders] Stats calcolate.")
     except Exception as e:
@@ -823,6 +833,7 @@ def build_dataloaders(
             max_samples=max_samples,
             sample_seed=subset_seed,
             hflip_prob=hflip_prob,
+            zero_missing=stats_valid_only,
         )
 
         if use_bucketing:
