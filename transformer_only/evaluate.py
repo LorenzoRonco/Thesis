@@ -495,6 +495,7 @@ def evaluate_stage1(cfg: dict) -> dict:
         normalize_stats=normalize_stats,
         use_hand_relative_norm=ckpt_cfg.get("use_hand_relative_norm", True),
         zero_missing=ckpt_cfg.get("stats_valid_only", False),
+        presence_flags=ckpt_cfg.get("presence_flags", False),
     )
     print(f"[EVAL/S1] Dataset: {len(dataset)} campioni")
 
@@ -706,6 +707,7 @@ def evaluate_pipeline(cfg: dict) -> dict:
         normalize_stats=normalize_stats,
         use_hand_relative_norm=ckpt_cfg.get("use_hand_relative_norm", True),
         zero_missing=ckpt_cfg.get("stats_valid_only", False),
+        presence_flags=ckpt_cfg.get("presence_flags", False),
     )
 
     # Legge anche le translation gold per la valutazione finale

@@ -325,9 +325,11 @@ class PhoenixDataset(Dataset):
         sample_seed: int = 42,
         hflip_prob: float = 0.0,
         zero_missing: bool = False,
+        presence_flags: bool = False,
     ):
         self.hflip_prob      = hflip_prob
         self.zero_missing    = zero_missing   # punti non rilevati → 0 dopo la standardizzazione
+        self.presence_flags  = presence_flags # +4 feature: corpo/mano sx/mano dx/viso rilevati (0/1)
         self.landmarks_dir   = Path(landmarks_dir)
         self.tokenizer       = tokenizer
         self.target_field    = target_field
@@ -505,6 +507,11 @@ class PhoenixDataset(Dataset):
         if self.flatten:
             T  = lm.shape[0]
             lm = lm.view(T, feat_dim)              # (T, 282)
+            if self.presence_flags:
+                flags = [(~missing[:, s]).any(1) for s in layout_slices(n_landmarks)]
+                lm = torch.cat([lm, torch.stack(flags, 1).float()], 1)   # (T, feat_dim + 4)
+        else:
+            assert not self.presence_flags, "presence_flags richiede flatten_landmarks=True"
 
         # ── Tokenizzazione target ─────────────────────────────────────
         tgt_ids = self.tokenizer.encode(sample["target"], add_special_tokens=True)
@@ -753,6 +760,7 @@ def build_dataloaders(
     flatten_landmarks:   bool = True,
     train_hflip_prob:    float = 0.0,
     stats_valid_only:    bool = False,
+    presence_flags:      bool = False,
     generator: Optional[torch.Generator] = None,
     worker_init_fn: Optional[Callable[[int], None]] = None,
 ) -> dict[str, DataLoader]:
@@ -834,6 +842,7 @@ def build_dataloaders(
             sample_seed=subset_seed,
             hflip_prob=hflip_prob,
             zero_missing=stats_valid_only,
+            presence_flags=presence_flags,
         )
 
         if use_bucketing:

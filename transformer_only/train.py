@@ -530,6 +530,9 @@ def main():
                         help="Aggiorna la maschera di padding dopo frame drop/speed perturbation (default: no, comportamento storico)")
     parser.add_argument("--stats_valid_only", action="store_true", default=None,
                         help="Mean/std solo sui punti rilevati e punti mancanti a 0 dopo la standardizzazione (default: no)")
+    parser.add_argument("--presence_flags", action="store_true", default=None,
+                        help="Aggiunge 4 feature di presenza (corpo, mano sx, mano dx, viso) per frame (default: no)")
+    parser.add_argument("--lambda_ctc", type=float, default=None, help="Peso della loss CTC (default 0.7)")
     parser.add_argument("--hflip_prob", type=float, default=None,
                         help="Probabilità di specchiare un'intera frase in training (default 0.5, 0 = mai)")
     parser.add_argument("--seed", type=int, default=None,
@@ -665,6 +668,10 @@ def main():
         cfg["aug_fix_mask"] = True
     if args.stats_valid_only:
         cfg["stats_valid_only"] = True
+    if args.presence_flags:
+        cfg["presence_flags"] = True
+    if args.lambda_ctc is not None:
+        cfg["lambda_ctc"] = args.lambda_ctc
 
     cli_overrides = {k: v for k, v in vars(args).items() if v is not None}
     if cli_overrides:
@@ -730,6 +737,7 @@ def main():
         flatten_landmarks=True,
         train_hflip_prob=cfg.get("aug_hflip_prob", 0.0),
         stats_valid_only=cfg.get("stats_valid_only", False),
+        presence_flags=cfg.get("presence_flags", False),
         # [FIX 3] Passa generator e worker_init_fn — se build_dataloaders li supporta
         # In caso contrario, applicarli manualmente al DataLoader restituito (vedi sotto)
         generator=dl_generator,
@@ -772,7 +780,7 @@ def main():
 
     # feat_dim dai dati: dipende dal layout dei landmark (94 o 127 punti × x, y, z)
     first = np.load(train_loader.dataset.samples[0]["npy_path"], mmap_mode="r")
-    cfg["feat_dim"] = int(first.shape[1]) * 3
+    cfg["feat_dim"] = int(first.shape[1]) * 3 + (4 if cfg.get("presence_flags") else 0)
 
     # ─────── Modello ──────────────────────────────────────
     print("[TRAIN] Costruzione modello...")
