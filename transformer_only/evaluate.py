@@ -936,7 +936,8 @@ def main():
 
         if cfg.get("save_hyps"):
             with open(cfg["save_hyps"], "w", encoding="utf-8") as f:
-                json.dump({"hyps": results["hyps"], "refs": results["refs"]}, f, ensure_ascii=False)
+                json.dump({k: results[k] for k in ("hyps", "refs", "gloss_hyps", "gloss_refs") if k in results},
+                          f, ensure_ascii=False)
 
         if cfg.get("save_results"):
             save_path = Path(cfg["save_results"])

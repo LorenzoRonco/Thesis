@@ -72,6 +72,28 @@ Second mT5 seed (43): pipeline test 19.24 → seed noise on test BLEU ≈ 0.8.
 - Not yet tested: Gaussian noise `aug_noise_std` 0.005 is added after standardization (features have std ≈ 1), so it is ≈ 0.5 % of a std, practically a no-op.
 - 5-fold CV Stage 1 models (held-out WER 53–66 %) are much worse than the full model; their only use was producing out-of-fold glosses.
 
+## Phase 0: where pipeline BLEU is lost (dev, `scripts/analysis_phase0.py`)
+
+Current best Stage 1 (s42 / s43) + mT5-small s42. Oracles: repair only some gloss errors (Levenshtein alignment to gold) and re-translate with the same mT5 / beam 4.
+
+| | s42 | s43 | mean | gain |
+|---|---|---|---|---|
+| Pipeline (predicted glosses) | 20.65 | 20.97 | 20.81 | – |
+| Gold glosses (ceiling) | 26.13 | 26.13 | 26.13 | +5.32 |
+| Repair substitutions only | 24.66 | 24.79 | 24.72 | +3.91 |
+| Repair deletions only | 21.47 | 22.08 | 21.78 | +0.97 |
+| Repair insertions only | 20.31 | 20.73 | 20.52 | **−0.29** |
+| Repair numbers (≈ 10 % of errors) | 22.50 | 22.64 | 22.57 | +1.76 |
+| Repair weather words (≈ 20 %) | 22.01 | 22.24 | 22.12 | +1.31 |
+| Repair places / directions (≈ 18 %) | 21.30 | 22.25 | 21.77 | +0.96 |
+| Repair time words (≈ 7 %) | 21.15 | 21.47 | 21.31 | +0.50 |
+| Repair other glosses (≈ 50 %) | 22.43 | 22.49 | 22.46 | +1.65 |
+
+- Stage 1 errors cost ≈ 5.3 BLEU; substitutions are ≈ 3/4 of it. Removing inserted glosses does not help (slightly hurts): this is why CTC rescoring, which mainly cuts insertions, lowered WER without raising BLEU.
+- **Numbers are the most expensive errors**: ≈ 1.4 BLEU per 100 errors vs 0.3–0.55 for the other categories (temperatures are copied verbatim into the reference).
+- Per sentence: with gold glosses, sentences at WER 25–50 % (≈ 36 % of dev) gain +2.2 BLEU and those ≥ 50 % (≈ 30 %) +2.2; sentences < 25 % only +0.7. Only ≈ 8 % of wrong gloss sequences still yield the same translation.
+- **Stage 2 is the larger limit**: even with perfect glosses BLEU is 26.1, and sentences recognized with WER 0 reach only ≈ 52 sentence-BLEU.
+
 ## Lessons
 
 1. Below ~42 % WER, **lower gloss WER did not translate into higher pipeline BLEU** (two independent attempts). WER is not a reliable proxy; select on pipeline BLEU.
