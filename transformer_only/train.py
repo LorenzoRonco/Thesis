@@ -509,6 +509,7 @@ def main():
     parser.add_argument("--lr", type=float, default=None)
     parser.add_argument("--batch_size", type=int, default=None)
     parser.add_argument("--dropout", type=float, default=None)
+    parser.add_argument("--weight_decay", type=float, default=None, help="Weight decay di AdamW (default 1e-4)")
     parser.add_argument("--target_field", type=str, default=None,
                         help="'translation' (default) o 'orth' (gloss)")
     parser.add_argument("--train_csv", type=str, default=None,
@@ -642,6 +643,8 @@ def main():
         cfg["batch_size"] = args.batch_size
     if args.dropout is not None:
         cfg["dropout"] = args.dropout
+    if args.weight_decay is not None:
+        cfg["weight_decay"] = args.weight_decay
     if args.target_field is not None:
         cfg["target_field"] = args.target_field
     if args.train_csv is not None:
