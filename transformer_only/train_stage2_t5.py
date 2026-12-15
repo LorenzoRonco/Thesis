@@ -62,6 +62,7 @@ def main():
     ap.add_argument("--beam_size", type=int, default=4)
     ap.add_argument("--length_penalty", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--dropout", type=float, default=None, help="dropout_rate del T5 (default: quello del checkpoint, 0.1)")
     ap.add_argument("--optim", choices=["adamw", "adafactor"], default="adamw",
                     help="adafactor: stati fattorizzati, serve per mT5-base nei 12 GB (con AdamW va in OOM)")
     args = ap.parse_args()
@@ -72,7 +73,8 @@ def main():
     json.dump(vars(args), open(out / "config.json", "w"), indent=2)
 
     tok = AutoTokenizer.from_pretrained(args.model)
-    model = AutoModelForSeq2SeqLM.from_pretrained(args.model).cuda()
+    kw = {} if args.dropout is None else {"dropout_rate": args.dropout}
+    model = AutoModelForSeq2SeqLM.from_pretrained(args.model, **kw).cuda()
     srcs, tgts = load(args.train_csv)
     x_ids = tok(srcs, truncation=True, max_length=args.max_len)["input_ids"]
     y_ids = tok(text_target=tgts, truncation=True, max_length=args.max_len)["input_ids"]
