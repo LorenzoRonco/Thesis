@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")/../.." && mkdir -p logs
 SEED=${SEED:-42}; O=outputs/stage2_mt5-base_s$SEED; PY=.venv/bin/python
 [ -f $O/results.json ] || $PY -u -m transformer_only.train_stage2_t5 --model google/mt5-base --output_dir $O --seed $SEED \
-  --micro_batch_size 4 --eval_batch_size 8 > logs/train_s2_mt5-base_s$SEED.log 2>&1
+  --optim adafactor --micro_batch_size 4 --eval_batch_size 8 > logs/train_s2_mt5-base_s$SEED.log 2>&1
 for S1 in 42 43; do for s in dev test; do
   R=outputs/phoenix_l127_noflip_validstats_s$S1
   $PY -u -m transformer_only.evaluate --mode pipeline \

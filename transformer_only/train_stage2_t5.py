@@ -62,6 +62,8 @@ def main():
     ap.add_argument("--beam_size", type=int, default=4)
     ap.add_argument("--length_penalty", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--optim", choices=["adamw", "adafactor"], default="adamw",
+                    help="adafactor: stati fattorizzati, serve per mT5-base nei 12 GB (con AdamW va in OOM)")
     args = ap.parse_args()
 
     set_global_seed(args.seed)
@@ -76,7 +78,12 @@ def main():
     y_ids = tok(text_target=tgts, truncation=True, max_length=args.max_len)["input_ids"]
 
     steps = args.epochs * math.ceil(len(x_ids) / args.batch_size)
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
+    if args.optim == "adafactor":   # lr fissato da noi (schedule lineare come AdamW), niente lr relativo
+        from transformers.optimization import Adafactor
+        opt = Adafactor(model.parameters(), lr=args.lr, weight_decay=0.01,
+                        scale_parameter=False, relative_step=False, warmup_init=False)
+    else:
+        opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     sched = get_linear_schedule_with_warmup(opt, int(0.05 * steps), steps)
     g = torch.Generator().manual_seed(args.seed)
 
