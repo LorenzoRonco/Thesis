@@ -734,6 +734,7 @@ def evaluate_pipeline(cfg: dict) -> dict:
     all_gloss_refs: list[str] = []   # gloss gold
     all_trans_hyps: list[str] = []   # traduzioni finali
     all_trans_refs: list[str] = []   # traduzioni gold
+    all_gloss_nbest: list[list[str]] = []   # solo con --nbest
 
     for batch_idx, batch in enumerate(loader):
         src      = batch["src"].to(device, non_blocking=True)
@@ -755,9 +756,13 @@ def evaluate_pipeline(cfg: dict) -> dict:
                     length_penalty=1.5,
                     src_key_padding_mask=src_mask[i:i+1] if src_mask is not None else None,
                     ctc_weight=cfg.get("ctc_weight", 0.0),
+                    nbest=cfg.get("nbest", 0),
                 )
                 for i in range(B)
             ]
+            if cfg.get("nbest", 0):   # analisi N-best: la prima ipotesi è quella della pipeline
+                all_gloss_nbest.extend(decode_batch(n, gloss_tokenizer) for n in gloss_ids_list)
+                gloss_ids_list = [n[0] if n else [] for n in gloss_ids_list]
 
         gloss_texts = decode_batch(gloss_ids_list, gloss_tokenizer)
         all_gloss_hyps.extend(gloss_texts)
@@ -837,6 +842,7 @@ def evaluate_pipeline(cfg: dict) -> dict:
         "trans_refs":  all_trans_refs,
         "gloss_refs":  all_gloss_refs,
         "refs":        all_trans_refs,
+        "gloss_nbest": all_gloss_nbest,
     }
 
 
@@ -894,6 +900,8 @@ def main():
     parser.add_argument("--max_decode_len",       type=int,   default=128)
     parser.add_argument("--ctc_weight",           type=float, default=0.0,
                         help="Stage 1: peso della testa CTC nel rescoring delle ipotesi del beam (0 = solo decoder)")
+    parser.add_argument("--nbest",                type=int,   default=0,
+                        help="Pipeline: salva anche le N ipotesi di glosse migliori del beam (con --save_hyps)")
     parser.add_argument("--num_examples",         type=int,   default=5)
     parser.add_argument("--device",               type=str,   default="cuda")
     parser.add_argument("--use_amp",              action="store_true")
@@ -936,13 +944,13 @@ def main():
 
         if cfg.get("save_hyps"):
             with open(cfg["save_hyps"], "w", encoding="utf-8") as f:
-                json.dump({k: results[k] for k in ("hyps", "refs", "gloss_hyps", "gloss_refs") if k in results},
+                json.dump({k: results[k] for k in ("hyps", "refs", "gloss_hyps", "gloss_refs", "gloss_nbest") if results.get(k)},
                           f, ensure_ascii=False)
 
         if cfg.get("save_results"):
             save_path = Path(cfg["save_results"])
             save_data = {k: v for k, v in results.items()
-                         if k not in ("hyps", "refs", "gloss_hyps", "trans_refs",
+                         if k not in ("hyps", "refs", "gloss_hyps", "trans_refs", "gloss_nbest",
                                       "gloss_refs", "diversity", "similarity")}
             save_data["diversity"]  = results.get("diversity", {})
             save_data["similarity"] = results.get("similarity", {})

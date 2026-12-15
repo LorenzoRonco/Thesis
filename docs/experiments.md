@@ -94,6 +94,21 @@ Current best Stage 1 (s42 / s43) + mT5-small s42. Oracles: repair only some glos
 - Per sentence: with gold glosses, sentences at WER 25–50 % (≈ 36 % of dev) gain +2.2 BLEU and those ≥ 50 % (≈ 30 %) +2.2; sentences < 25 % only +0.7. Only ≈ 8 % of wrong gloss sequences still yield the same translation.
 - **Stage 2 is the larger limit**: even with perfect glosses BLEU is 26.1, and sentences recognized with WER 0 reach only ≈ 52 sentence-BLEU.
 
+### N-best oracle (dev, `scripts/analysis_nbest.py`, `evaluate.py --nbest 8`)
+
+Question: would giving Stage 2 the alternatives of uncertain glosses (N-best input, or a small model choosing among them) help? Upper bound: translate the top-k gloss hypotheses of the Stage 1 beam (beam 4, ≈ 6.8 distinct finished hypotheses per sentence) and keep, per sentence, the translation with the best sentence-BLEU against the reference. Control: the same oracle choice among 4 mT5 beam outputs of the *same* 1-best glosses, which measures how much is gained just by picking among k outputs with the reference.
+
+| BLEU-4 dev (mT5 s42) | Stage 1 s42 | s43 | mean |
+|---|---|---|---|
+| Pipeline (k=1) | 20.55 | 21.07 | 20.81 |
+| Oracle k=2 gloss hypotheses | 22.97 | 23.27 | 23.12 |
+| Oracle k=4 | 24.92 | 25.00 | 24.96 |
+| Oracle k=8 | 25.35 | 25.72 | 25.53 |
+| **Control: oracle among 4 mT5 outputs of the 1-best** | 23.91 | 24.43 | 24.17 |
+
+- Of the +4.2 at k=4, ≈ +3.4 is the selection effect (the control gets it with no extra gloss information). Real headroom from Stage 1 alternatives: **≈ +0.8 BLEU at k=4, and that is with a perfect, reference-aware chooser**. A real N-best Stage 2 or chooser would recover only part of it, inside seed noise (≈ 0.8). **Dropped**: not worth the k-fold Stage 1 retraining an N-best Stage 2 would need.
+- The gold gloss sequence is among the top-4 for only ≈ 24 % of sentences (top-8: ≈ 25 %): when Stage 1 is wrong, the beam alternatives are usually wrong too.
+
 ## Lessons
 
 1. Below ~42 % WER, **lower gloss WER did not translate into higher pipeline BLEU** (two independent attempts). WER is not a reliable proxy; select on pipeline BLEU.

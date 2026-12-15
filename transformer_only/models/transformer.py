@@ -687,9 +687,11 @@ class SignLanguageTransformer(nn.Module):
         length_penalty:       float = 0.6,
         src_key_padding_mask: Tensor | None = None,
         ctc_weight:           float = 0.0,
+        nbest:                int   = 0,
     ) -> list[int]:
         """
         Beam search per singolo esempio.
+        nbest > 0: ritorna invece le nbest sequenze migliori distinte (lista di liste), la prima è la stessa del caso nbest=0.
         Ritorna la sequenza di token id migliore.
         ctc_weight > 0: le ipotesi finali sono riordinate con
         (1 - w) * logP_decoder + w * logP_CTC (rescoring con la testa CTC).
@@ -761,9 +763,15 @@ class SignLanguageTransformer(nn.Module):
         if not completed:
             return []
         # Final sort: use length excluding <bos> to compute length-penalty correctly.
+        strip = lambda seq: [t for t in seq if t not in (bos_id, eos_id)]   # rimuove <bos> e <eos>
+        if nbest > 0:
+            out = []
+            for _, seq in sorted(completed, key=final_score, reverse=True):
+                if strip(seq) not in out:
+                    out.append(strip(seq))
+            return out[:nbest]
         best_seq = max(completed, key=final_score)[1]
-        # Rimuovi <bos> e <eos>
-        return [t for t in best_seq if t not in (bos_id, eos_id)]
+        return strip(best_seq)
 
 
     # ── CTC decoding ──────────────────────────
