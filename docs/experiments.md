@@ -35,6 +35,7 @@ Second mT5 seed (43): pipeline test 19.24 → seed noise on test BLEU ≈ 0.8.
 - Training Stage 2 on real or synthetic Stage 1 errors **hurts**; train on gold glosses.
 - Decoding grid for mT5 (`tune_decoding_t5.py`): the dev-best config did not transfer to test (seed 42: 20.02 → 19.42; seed 43: 19.24 → 19.67). Keep beam 4 / lp 1.0.
 - **mT5-base** (`run_t5_base.sh`, `--optim adafactor`: AdamW OOMs at 12 GB; seed 42, same 30 epochs / lr 3e-4) with the current best Stage 1 (s42 / s43): pipeline dev 20.80 / 20.95 (mean 20.88), test 20.63 / 20.87 (mean 20.75) vs mT5-small s42 with the same Stage 1: dev 20.81, test 21.52. **Tie on dev (+0.06), worse on test (−0.77)**; gold-gloss test 25.71 vs 26.17. It peaks at epoch 12–16 and then overfits (train loss 0.18 vs 0.86 for small): more capacity does not help with ≈ 7k training sentences. Not adopted.
+  - mT5-base `--dropout 0.2 --lr 1e-4 --epochs 15` (TAG reg): **underfits** (train loss 1.90 at the end), pipeline dev 15.40 / test 15.44. lr 1e-4 with Adafactor is too low for 15 epochs; says nothing about regularization.
 - `--mode stage2` in `evaluate.py` decodes greedily; the pipeline uses beam search, so the two numbers differ.
 
 ## Stage 1 (all with mT5-small seed 42 / 43 as Stage 2)
