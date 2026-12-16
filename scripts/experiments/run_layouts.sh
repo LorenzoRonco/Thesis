@@ -15,10 +15,13 @@ for s in train dev test; do
 done
 
 # uno alla volta: in parallelo servirebbe expandable_segments (rotto con driver/NVML disallineati)
+# run concluso = epoch_metrics.csv arriva all'ultima epoca del config (last.pt si cancella a fine training: 500 MB a run)
+finished() { [ -f $1/epoch_metrics.csv ] && [ "$(tail -1 $1/epoch_metrics.csv | cut -d, -f1)" = "$(grep -o '"epochs": [0-9]*' $1/config.json | grep -o '[0-9]*$')" ]; }
 for run in $RUNS; do IFS=: read R D F <<< "$run"
   out=outputs/phoenix_${R}_s$SEED
-  [ -f $out/last.pt ] || $PY -u -m transformer_only.train --seed $SEED --output_dir $out --hflip_prob $F \
+  finished $out || $PY -u -m transformer_only.train --seed $SEED --output_dir $out --hflip_prob $F \
     --train_landmarks_dir dataset/${D}_train --val_landmarks_dir dataset/${D}_dev $EXTRA > logs/train_s1_${R}_s$SEED.log 2>&1
+  rm -f $out/last.pt
 done
 
 for run in $RUNS; do IFS=: read R D F <<< "$run"; for m in mt5-small mt5-small_s43; do for s in dev test; do
