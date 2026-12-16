@@ -533,6 +533,8 @@ def main():
     parser.add_argument("--lambda_ctc", type=float, default=None, help="Peso della loss CTC (default 0.7)")
     parser.add_argument("--hflip_prob", type=float, default=None,
                         help="Probabilità di specchiare un'intera frase in training (default 0.5, 0 = mai)")
+    parser.add_argument("--bucket_seed_from_seed", action="store_true", default=None,
+                        help="L'ordine dei batch segue --seed (default: fisso a 42 per ogni seed, come nei run vecchi)")
     parser.add_argument("--seed", type=int, default=None,
                         help="Seed globale per la riproducibilità (default: 42)")
     args = parser.parse_args()
@@ -600,7 +602,7 @@ def main():
         "gal_sigma":   0.25,
         "lambda_ctc":  0.7,   # era 0.3: CTC più forte riduce le inserzioni (WER>100%)
 
-        # Seed dell'ordine dei bucket (fisso: non segue --seed)
+        # Seed dell'ordine dei bucket: fisso a 42 salvo --bucket_seed_from_seed
         "subset_seed":           42,
 
         # Bucketing
@@ -646,6 +648,8 @@ def main():
         cfg["run_test"] = True
     if args.seed is not None:
         cfg["seed"] = args.seed
+    if args.bucket_seed_from_seed:
+        cfg["subset_seed"] = cfg["seed"]
     if args.output_dir is not None:
         cfg["output_dir"] = args.output_dir
     if args.hflip_prob is not None:

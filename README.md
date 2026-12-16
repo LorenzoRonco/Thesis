@@ -486,7 +486,7 @@ These values control the contribution of auxiliary objectives used to stabilize 
 
 ### 15.5.8 Bucket order
 
-- `subset_seed`: `42` (seed of the bucket order; fixed, it does not follow `--seed`)
+- `subset_seed`: `42` (seed of the bucket order; fixed unless `--bucket_seed_from_seed`, which makes it follow `--seed`)
 
 ### 15.5.9 Bucketing and batching
 
