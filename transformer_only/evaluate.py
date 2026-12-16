@@ -490,7 +490,6 @@ def evaluate_stage1(cfg: dict) -> dict:
         hand_weight=data_weights["hand_weight"],
         face_weight=data_weights["face_weight"],
         normalize_stats=normalize_stats,
-        use_hand_relative_norm=ckpt_cfg.get("use_hand_relative_norm", True),
         zero_missing=ckpt_cfg.get("stats_valid_only", False),
         presence_flags=ckpt_cfg.get("presence_flags", False),
     )
@@ -699,7 +698,6 @@ def evaluate_pipeline(cfg: dict) -> dict:
         hand_weight=data_weights["hand_weight"],
         face_weight=data_weights["face_weight"],
         normalize_stats=normalize_stats,
-        use_hand_relative_norm=ckpt_cfg.get("use_hand_relative_norm", True),
         zero_missing=ckpt_cfg.get("stats_valid_only", False),
         presence_flags=ckpt_cfg.get("presence_flags", False),
     )
@@ -779,32 +777,19 @@ def evaluate_pipeline(cfg: dict) -> dict:
             gloss_mask2[i, :len(g)] = False
 
         # ── Stadio 2: gloss → translation ─────
-        with torch.no_grad():
-            if hasattr(model2, "generate"):
-                # HybridGlossToText: usa beam search nativo di mBART
-                trans_ids_list = model2.generate(
-                    gloss_ids=gloss_padded,
-                    gloss_key_padding_mask=gloss_mask2,
-                    max_new_tokens=cfg["max_decode_len"],
-                    num_beams=4,
+        with torch.no_grad():   # GlossToTextTransformer custom: beam search manuale
+            trans_ids_list = [
+                model2.beam_search(
+                    gloss_padded[i:i+1],
+                    trans_tokenizer.bos_id,
+                    trans_tokenizer.eos_id,
+                    beam_size=4,
+                    max_len=cfg["max_decode_len"],
                     length_penalty=0.6,
+                    gloss_key_padding_mask=gloss_mask2[i:i+1],
                 )
-            else:
-                # GlossToTextTransformer custom: beam search manuale
-                trans_ids_list = []
-                for i in range(B):
-                    gp_i = gloss_padded[i:i+1]
-                    gm_i = gloss_mask2[i:i+1]
-                    best = model2.beam_search(
-                        gp_i,
-                        trans_tokenizer.bos_id,
-                        trans_tokenizer.eos_id,
-                        beam_size=4,
-                        max_len=cfg["max_decode_len"],
-                        length_penalty=0.6,
-                        gloss_key_padding_mask=gm_i,
-                    )
-                    trans_ids_list.append(best)
+                for i in range(B)
+            ]
 
         all_trans_hyps.extend(decode_batch(trans_ids_list, trans_tokenizer))
         all_trans_refs.extend(

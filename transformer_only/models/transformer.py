@@ -96,12 +96,8 @@ class TemporalConvFeatureExtractor(nn.Module):
 # ──────────────────────────────────────────────
 class LandmarkEmbedding(nn.Module):
     """
-    Proietta i landmarks piatti (T, feat_dim=2108) nello spazio d_model,
-    applica un vettore di pesatura apprendibile SiLT e poi inietta
-    informazione temporale con una Bi-GRU.
-
-    Opzionalmente impara un embedding per il tipo di landmark
-    (face / pose / left_hand / right_hand) sommato all'input.
+    Proietta i landmark piatti (T, feat_dim) nello spazio d_model con convoluzioni
+    temporali (TemporalConvFeatureExtractor) e somma il positional encoding sinusoidale.
     """
 
     def __init__(
@@ -111,31 +107,22 @@ class LandmarkEmbedding(nn.Module):
         max_len: int = 4096,
         dropout: float = 0.1,
         hidden_dim: int | None = None,
-        embedding_type: str = "mlp",
+        embedding_type: str = "temporal_cnn",
         temporal_kernel_size: int = 5,
         temporal_blocks: int = 3,
     ):
         super().__init__()
         self.d_model = d_model
-        self.embedding_type = embedding_type
-        self.proj = None
-        self.temporal_extractor = None
-        if embedding_type == "mlp":
-            self.proj = nn.Sequential(
-                nn.Linear(feat_dim, hidden_dim),
-                nn.GELU(),
-                nn.LayerNorm(hidden_dim),
-                nn.Linear(hidden_dim, d_model),
-            )
-        elif embedding_type == "temporal_cnn":
-            self.temporal_extractor = TemporalConvFeatureExtractor(
-                input_dim=feat_dim,
-                d_model=d_model,
-                conv_dim=hidden_dim,
-                num_blocks=temporal_blocks,
-                kernel_size=temporal_kernel_size,
-                dropout=dropout,
-            )
+        # unico tipo usato da tutti i checkpoint (l'embedding "mlp" è stato rimosso)
+        assert embedding_type == "temporal_cnn", embedding_type
+        self.temporal_extractor = TemporalConvFeatureExtractor(
+            input_dim=feat_dim,
+            d_model=d_model,
+            conv_dim=hidden_dim,
+            num_blocks=temporal_blocks,
+            kernel_size=temporal_kernel_size,
+            dropout=dropout,
+        )
     
         # PE sinusoidale esplicito, uguale a quello del decoder
         pe = torch.zeros(max_len, d_model)
@@ -149,11 +136,8 @@ class LandmarkEmbedding(nn.Module):
         self.norm = nn.LayerNorm(d_model)
 
     def forward(self, src: Tensor, src_key_padding_mask: Tensor | None = None) -> Tensor:
-        if self.embedding_type == "mlp":
-            x = self.proj(src)
-        else:
-            x = self.temporal_extractor(src)
-    
+        x = self.temporal_extractor(src)
+
         x = x + self.pe[:, :src.size(1)]
         return self.norm(self.dropout(x))
 
@@ -415,7 +399,7 @@ class SignLanguageTransformer(nn.Module):
         max_tgt_len:    int   = 256,
         pad_id:         int   = 0,
         label_smoothing: float = 0.1,   # era 0.3: più alto confonde la predizione di EOS → più inserzioni
-        src_embedding_type: str = "mlp",
+        src_embedding_type: str = "temporal_cnn",
         temporal_kernel_size: int = 5,
         temporal_blocks: int = 3,
     ):

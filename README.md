@@ -266,10 +266,6 @@ The model uses standard self-attention and cross-attention operations:
 
 The design is intended to capture long-range temporal dependencies across sign articulation while also learning textual correspondences.
 
-### 9.3 Attention and Interpretability
-
-The implementation also exposes attention-related mechanisms for visualization and analysis. This is valuable for examining which temporal regions of the sign sequence are most influential in producing a particular token or phrase.
-
 ---
 
 ## 10. Training Procedure
@@ -390,7 +386,6 @@ The landmark representation intentionally prioritizes body pose, hand motion, an
     ├── two_stage.py           # stage 2 custom: GlossToTextTransformer
     ├── train.py / train_stage2.py
     ├── evaluate.py, bleu.py, rouge.py, ctc_decode.py
-    ├── attention_visualizer.py
     └── ctc_diagnostics_standalone.py
 ```
 
@@ -409,7 +404,6 @@ Further documentation:
 
 - [docs/usage.md](docs/usage.md) – training, evaluation and diagnostic commands
 - [docs/optimization_techniques.md](docs/optimization_techniques.md) – optimization, regularisation and reproducibility techniques
-- [docs/attention_debugging.md](docs/attention_debugging.md) – how to inspect and interpret cross-attention weights
 
 ---
 
@@ -473,7 +467,6 @@ These augmentation parameters simulate small landmark jitter, temporal speed var
 - `pose_weight`: `0.8`
 - `hand_weight`: `1.5`
 - `face_weight`: `0.5`
-- `use_hand_relative_norm`: `False`
 
 These weights adjust the relative contribution of body pose, hands, and face during preprocessing and training. The hands are intentionally weighted more strongly because they usually carry the most informative lexical content in sign language.
 
@@ -491,15 +484,9 @@ This sets the minimum frequency required for a token to remain in the vocabulary
 
 These values control the contribution of auxiliary objectives used to stabilize training and improve sequence alignment.
 
-### 15.5.8 Dataset subsampling
+### 15.5.8 Bucket order
 
-- `train_subset_fraction`: `None`
-- `val_subset_fraction`: `None`
-- `train_max_samples`: `None`
-- `val_max_samples`: `None`
-- `subset_seed`: `42`
-
-When these values are left as `None`, the full dataset is used.
+- `subset_seed`: `42` (seed of the bucket order; fixed, it does not follow `--seed`)
 
 ### 15.5.9 Bucketing and batching
 
@@ -515,11 +502,6 @@ Bucketization groups similar-length sequences together to reduce padding waste.
 - `val_interval_early`: `5`
 - `val_interval_late`: `1`
 - `early_phase_epochs`: `100`
-- `debug_print_batch`: `False`
-- `debug_max_items`: `4`
-- `attention_viz_every`: `None`
-- `attention_viz_max_batches`: `2`
-- `attention_viz_save`: `False`
 
 ### 15.5.11 CLI override parameters
 

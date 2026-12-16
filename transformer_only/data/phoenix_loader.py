@@ -288,11 +288,6 @@ class PhoenixDataset(Dataset):
         normalize_stats:   dict con 'mean' e 'std' numpy arrays di shape (282,)
                            calcolati sul training set (coordinate x/y/z).
                            Se None non viene applicata la standardizzazione.
-        use_hand_relative_norm: se True, i landmark delle mani vengono
-                           espressi relativamente al polso corrispondente.
-        subset_fraction:   frazione del dataset da usare (es. 0.1 = 10%).
-        max_samples:       numero massimo di campioni.
-        sample_seed:       seed per il campionamento riproducibile.
         hflip_prob:        probabilità di specchiare il campione (solo training).
     """
 
@@ -309,10 +304,6 @@ class PhoenixDataset(Dataset):
         hand_weight: float = 1.0,
         face_weight: float = 1.0,
         normalize_stats: Optional[dict] = None,
-        use_hand_relative_norm: bool = True,
-        subset_fraction: Optional[float] = None,
-        max_samples: Optional[int] = None,
-        sample_seed: int = 42,
         hflip_prob: float = 0.0,
         zero_missing: bool = False,
         presence_flags: bool = False,
@@ -329,10 +320,6 @@ class PhoenixDataset(Dataset):
         self.pose_weight     = pose_weight
         self.hand_weight     = hand_weight
         self.face_weight     = face_weight
-        self.subset_fraction = subset_fraction
-        self.max_samples     = max_samples
-        self.sample_seed     = sample_seed
-        self.use_hand_relative_norm = use_hand_relative_norm
 
         # Normalizzazione per-feature su x/y/z
         self.normalize_stats = normalize_stats
@@ -349,7 +336,6 @@ class PhoenixDataset(Dataset):
 
         self.samples: list[dict] = []
         self._load_csv(csv_path)
-        self._apply_subset()
 
         # Validazione dimensione normalize_stats vs dataset
         if self.samples and self._norm_mean is not None:
@@ -404,43 +390,6 @@ class PhoenixDataset(Dataset):
         print(f"[PhoenixDataset] Caricati {len(self.samples)} campioni "
               f"da {csv_path.name} (target='{self.target_field}')")
 
-    # ── subset ───────────────────────────────────────────────────────
-    def _apply_subset(self):
-        if not self.samples:
-            return
-        total  = len(self.samples)
-        target = total
-        if self.subset_fraction is not None and self.subset_fraction < 1.0:
-            target = max(1, int(total * self.subset_fraction))
-        if self.max_samples is not None:
-            target = min(target, self.max_samples)
-        if target < total:
-            rng = random.Random(self.sample_seed)
-            self.samples = rng.sample(self.samples, k=target)
-            print(f"[PhoenixDataset] Subset: {target}/{total} campioni")
-
-    # ── normalizzazione wrist-relative ───────────────────────────────
-    @staticmethod
-    def _apply_hand_relative_normalization(lm: Tensor) -> Tensor:
-        """
-        Esprime le coordinate x/y/z delle mani relativamente al polso (indice 0
-        di ciascuna mano).
-
-        Args:
-            lm: Tensor di shape (T, 94, 3)
-        Returns:
-            Tensor di shape (T, 94, 3) con mani wrist-relative.
-        """
-        lm = lm.clone()
-        _, left, right, _ = layout_slices(lm.shape[1])
-        # Polso: primo landmark di ciascuna mano
-        left_wrist  = lm[:, left.start : left.start + 1, :3]
-        right_wrist = lm[:, right.start : right.start + 1, :3]
-
-        lm[:, left,  :3] -= left_wrist
-        lm[:, right, :3] -= right_wrist
-        return lm
-
     # ── __len__ / __getitem__ ─────────────────────────────────────────
     def __len__(self) -> int:
         return len(self.samples)
@@ -478,10 +427,6 @@ class PhoenixDataset(Dataset):
             lm   = torch.from_numpy(flat).float().view(T, n_landmarks, N_DIMS)
             if self.zero_missing:
                 lm[missing] = 0.0
-
-        # ── Normalizzazione relativa alle mani ────────────────────────
-        if self.use_hand_relative_norm:
-            lm = self._apply_hand_relative_normalization(lm)
 
         # ── Pesi per gruppo di landmark ───────────────────────────────
         pose_s, left_s, right_s, face_s = layout_slices(n_landmarks)
@@ -738,15 +683,10 @@ def build_dataloaders(
     pin_memory:          bool = True,
     test_csv:            Optional[str | Path] = None,
     test_landmarks_dir:  Optional[str | Path] = None,
-    train_subset_fraction: Optional[float] = None,
-    val_subset_fraction:   Optional[float] = None,
-    train_max_samples:   Optional[int] = None,
-    val_max_samples:     Optional[int] = None,
     subset_seed:         int = 42,
     use_bucketing:       bool = False,
     bucket_size:         int = 200,
     drop_last:           bool = False,
-    use_hand_relative_norm: bool = True,
     flatten_landmarks:   bool = True,
     train_hflip_prob:    float = 0.0,
     stats_valid_only:    bool = False,
@@ -810,8 +750,6 @@ def build_dataloaders(
         csv_path: str | Path,
         lm_dir:   str | Path,
         shuffle:  bool,
-        subset_fraction: Optional[float],
-        max_samples: Optional[int],
         hflip_prob: float = 0.0,
     ) -> DataLoader:
         ds = PhoenixDataset(
@@ -826,10 +764,6 @@ def build_dataloaders(
             hand_weight=hand_weight,
             face_weight=face_weight,
             normalize_stats=normalize_stats,
-            use_hand_relative_norm=use_hand_relative_norm,
-            subset_fraction=subset_fraction,
-            max_samples=max_samples,
-            sample_seed=subset_seed,
             hflip_prob=hflip_prob,
             zero_missing=stats_valid_only,
             presence_flags=presence_flags,
@@ -872,15 +806,11 @@ def build_dataloaders(
         "train": _make_loader(
             train_csv, train_landmarks_dir,
             shuffle=True,
-            subset_fraction=train_subset_fraction,
-            max_samples=train_max_samples,
             hflip_prob=train_hflip_prob,
         ),
         "val": _make_loader(
             val_csv, val_landmarks_dir,
             shuffle=False,
-            subset_fraction=val_subset_fraction,
-            max_samples=val_max_samples,
         ),
     }
 
@@ -889,8 +819,6 @@ def build_dataloaders(
             test_csv,
             test_landmarks_dir or val_landmarks_dir,
             shuffle=False,
-            subset_fraction=val_subset_fraction,
-            max_samples=val_max_samples,
         )
 
     return loaders

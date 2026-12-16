@@ -154,4 +154,3 @@ python transformer_only/ctc_diagnostics_standalone.py \
   --landmarks_dir dataset/landmarks_dev
 ```
 
-For cross-attention heatmaps see [attention_debugging.md](attention_debugging.md).

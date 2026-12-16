@@ -50,12 +50,10 @@ try:
     from .data.phoenix_loader import build_tokenizer, build_dataloaders, SentenceTokenizer
     from .models.transformer import SignLanguageTransformer
     from .bleu import compute_bleu as _phoenix_compute_bleu
-    from .attention_visualizer import run_attention_visualization_on_loader
 except ImportError:  # pragma: no cover - fallback for direct script execution
     from transformer_only.data.phoenix_loader import build_tokenizer, build_dataloaders, SentenceTokenizer
     from transformer_only.models.transformer import SignLanguageTransformer
     from transformer_only.bleu import compute_bleu as _phoenix_compute_bleu
-    from transformer_only.attention_visualizer import run_attention_visualization_on_loader
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -594,9 +592,6 @@ def main():
         "hand_weight": 1.5,   # mani più importanti per la LIS
         "face_weight": 0.5,
 
-        # Normalizzazione relativa alle mani
-        "use_hand_relative_norm": False,
-
         # Tokenizer
         "tokenizer_min_freq": 1,
 
@@ -605,11 +600,7 @@ def main():
         "gal_sigma":   0.25,
         "lambda_ctc":  0.7,   # era 0.3: CTC più forte riduce le inserzioni (WER>100%)
 
-        # Subset (None = tutto il dataset)
-        "train_subset_fraction": None,
-        "val_subset_fraction":   None,
-        "train_max_samples":     None,
-        "val_max_samples":       None,
+        # Seed dell'ordine dei bucket (fisso: non segue --seed)
         "subset_seed":           42,
 
         # Bucketing
@@ -622,13 +613,6 @@ def main():
         "val_interval_early":  5,
         "val_interval_late":   1,
         "early_phase_epochs":  100,
-        "debug_print_batch":   False,
-        "debug_max_items":     4,
-
-        # Attention visualization
-        "attention_viz_every":       None,
-        "attention_viz_max_batches": 2,
-        "attention_viz_save":        False,
     }
 
     # ─────── Override da CLI ───────────────────────────────
@@ -727,15 +711,10 @@ def main():
         pose_weight=cfg["pose_weight"],
         hand_weight=cfg["hand_weight"],
         face_weight=cfg["face_weight"],
-        train_subset_fraction=cfg["train_subset_fraction"],
-        val_subset_fraction=cfg["val_subset_fraction"],
-        train_max_samples=cfg["train_max_samples"],
-        val_max_samples=cfg["val_max_samples"],
         subset_seed=cfg["subset_seed"],
         use_bucketing=cfg["use_bucketing"],
         bucket_size=cfg["bucket_size"],
         drop_last=cfg["drop_last"],
-        use_hand_relative_norm=cfg["use_hand_relative_norm"],
         flatten_landmarks=True,
         train_hflip_prob=cfg.get("aug_hflip_prob", 0.0),
         stats_valid_only=cfg.get("stats_valid_only", False),
@@ -767,18 +746,6 @@ def main():
         total_frames += lm.shape[0]
     zero_pct = 100.0 * zero_frames / max(1, total_frames)
     print(f"[TRAIN] Frame completamente zero: {zero_frames}/{total_frames} ({zero_pct:.2f}%)")
-
-    if cfg["debug_print_batch"]:
-        debug_batch = next(iter(train_loader))
-        names    = debug_batch.get("names", [])
-        targets  = debug_batch.get("targets", [])
-        src_lens = debug_batch.get("src_lens")
-        tgt_lens = debug_batch.get("tgt_lens")
-        print("[TRAIN] Debug batch:")
-        for i in range(min(cfg["debug_max_items"], len(names))):
-            print(f"  [{i:02d}] name={names[i]} | "
-                  f"src_len={int(src_lens[i])} | tgt_len={int(tgt_lens[i])}")
-            print(f"       tgt=\"{targets[i]}\"")
 
     # feat_dim dai dati: dipende dal layout dei landmark (94 o 127 punti × x, y, z)
     first = np.load(train_loader.dataset.samples[0]["npy_path"], mmap_mode="r")
@@ -931,28 +898,6 @@ def main():
             }
 
         epoch_history.append(epoch_record)
-
-        # ─────── [FIX 5] Attention visualization hook ─────────────────────────
-        # In origine il blocco try/else causava la stampa delle stats di training
-        # OGNI epoca (anche quelle con validazione), perché else di try si attiva
-        # quando NON viene sollevata un'eccezione — non come ramo alternativo all'if.
-        viz_every = cfg.get("attention_viz_every")
-        if viz_every is not None and viz_every > 0 and epoch % viz_every == 0:
-            print(f"[TRAIN] Running attention visualization (epoch {epoch})...")
-            try:
-                run_attention_visualization_on_loader(
-                    model=model,
-                    loader=val_loader,
-                    tokenizer=tokenizer,
-                    device=str(device),
-                    output_dir=output_dir / "attention",
-                    epoch=epoch,
-                    max_batches=cfg.get("attention_viz_max_batches", 2),
-                    top_k=5,
-                    save_heatmaps=cfg.get("attention_viz_save", True),
-                )
-            except Exception as e:
-                print(f"[TRAIN] Attention visualization failed: {e}")
 
     # ─────── Checkpoint finale ────────────────────────────
     last_path = output_dir / "last.pt"

@@ -293,7 +293,6 @@ def main():
         hand_weight=cfg.get("hand_weight", ckpt_cfg.get("hand_weight", 1.5)),
         face_weight=cfg.get("face_weight", ckpt_cfg.get("face_weight", 0.8)),
         normalize_stats=normalize_stats,
-        use_hand_relative_norm=ckpt_cfg.get("use_hand_relative_norm", True),
     )
 
     # Validate feature-dim consistency between dataset and model to avoid
