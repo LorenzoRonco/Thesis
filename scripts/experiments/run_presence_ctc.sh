@@ -1,4 +1,5 @@
 #!/bin/bash
+# ARCHIVIATO, non più usato: presence flags e lambda_ctc (neutri/peggiori); tenuto solo per riprodurre i risultati in docs/experiments.md.
 # Base: layout 127, no flip, --aug_fix_mask --stats_valid_only (run_validstats.sh, lambda_ctc 0.7).
 # 1) + --presence_flags, seed 42 e 43.  2) lambda_ctc 0.4 e 1.0, solo seed 42 (screening; il migliore va confermato col 43).
 cd "$(dirname "$0")/../.."

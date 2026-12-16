@@ -1,4 +1,5 @@
 #!/bin/bash
+# ARCHIVIATO, non più usato: sweep del rescoring CTC su phoenix_det (neutro); tenuto solo per riprodurre i risultati in docs/experiments.md.
 # Sweep del peso CTC scelto sulla BLEU della pipeline completa (landmark → glosse → mT5), solo dev.
 cd "$(dirname "$0")/../.." && mkdir -p logs
 run() { .venv/bin/python -m transformer_only.evaluate --mode pipeline --ctc_weight $1 \

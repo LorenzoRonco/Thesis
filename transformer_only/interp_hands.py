@@ -1,3 +1,4 @@
+# ARCHIVIATO, non più usato: interpolazione delle mani mancanti (scartata); tenuto solo per riprodurre i risultati in docs/experiments.md.
 """Riempie i frame in cui MediaPipe perde una mano, interpolando linearmente tra i frame vicini.
 
 Solo i buchi interni lunghi al più --max_gap frame: i buchi ai bordi e quelli lunghi

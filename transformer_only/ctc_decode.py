@@ -37,8 +37,6 @@ def decode_ctc_predictions(
         5. Converti indici in token string
         6. Unisci con spazi per formare la frase finale
     """
-    # Ensure we're on CPU for numpy operations
-    device = ctc_logits.device
     ctc_logits = ctc_logits.detach()
 
     # Greedy: argmax sulla dimensione vocab

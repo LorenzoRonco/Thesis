@@ -1,3 +1,4 @@
+# Stage 2 custom ARCHIVIATO; GlossToTextTransformer è ancora importato da evaluate.py.
 """
 two_stage.py
 
@@ -17,15 +18,10 @@ Il training dei due modelli è completamente indipendente:
   - Modello 1 si allena su target_field='orth'
   - Modello 2 si allena su coppie (orth, translation) dal CSV
 
-Durante l'inferenza, TwoStagePipeline:
-  1. Chiama greedy_decode di Modello 1 → lista di gloss id
-  2. Ri-tokenizza i gloss (opzionalmente con il tokenizer del Modello 2)
-  3. Passa la sequenza al Modello 2 → traduzione finale
+La pipeline completa (Modello 1 → Modello 2) è in evaluate.py --mode pipeline.
 """
 
 import math
-import copy
-from typing import Optional
 
 import torch
 import torch.nn as nn
@@ -38,7 +34,6 @@ from .models.transformer import (
     TransformerDecoderWithAttn,
     TokenEmbedding,
     SinusoidalPositionalEncoding,
-    SignLanguageTransformer,
 )
 
 
@@ -384,135 +379,3 @@ class GlossToTextTransformer(nn.Module):
         if trainable_only:
             return sum(p.numel() for p in self.parameters() if p.requires_grad)
         return sum(p.numel() for p in self.parameters())
-
-
-# ─────────────────────────────────────────────
-# Pipeline di inferenza a due stadi
-# ─────────────────────────────────────────────
-class TwoStagePipeline(nn.Module):
-    """
-    Wrapper di inferenza che concatena Modello 1 e Modello 2.
-
-    NON ha parametri propri: orchestra i due modelli già addestrati.
-    NON viene usato durante il training (i due modelli si allenano separatamente).
-
-    Args:
-        model1:           SignLanguageTransformer (landmark → gloss)
-        model2:           GlossToTextTransformer (gloss → translation)
-        gloss_tokenizer:  tokenizer usato da Modello 1 (target_field='orth')
-        trans_tokenizer:  tokenizer usato da Modello 2
-                          Se identico a gloss_tokenizer, passare lo stesso oggetto.
-        gloss_bos_id:     bos del vocabolario gloss
-        gloss_eos_id:     eos del vocabolario gloss
-        trans_bos_id:     bos del vocabolario traduzione
-        trans_eos_id:     eos del vocabolario traduzione
-    """
-
-    def __init__(
-        self,
-        model1:          SignLanguageTransformer,
-        model2:          GlossToTextTransformer,
-        gloss_tokenizer,
-        trans_tokenizer,
-        gloss_bos_id:    int,
-        gloss_eos_id:    int,
-        trans_bos_id:    int,
-        trans_eos_id:    int,
-        gloss_pad_id:    int = 0,
-    ):
-        super().__init__()
-        self.model1         = model1
-        self.model2         = model2
-        self.gloss_tok      = gloss_tokenizer
-        self.trans_tok      = trans_tokenizer
-        self.gloss_bos_id   = gloss_bos_id
-        self.gloss_eos_id   = gloss_eos_id
-        self.trans_bos_id   = trans_bos_id
-        self.trans_eos_id   = trans_eos_id
-        self.gloss_pad_id   = gloss_pad_id
-
-    @torch.no_grad()
-    def forward(
-        self,
-        src:                  Tensor,              # (B, T, feat_dim)
-        src_key_padding_mask: Tensor | None = None,
-        max_gloss_len:        int = 64,
-        max_trans_len:        int = 128,
-        decode_mode:          str = "greedy",      # "greedy" | "beam"
-        beam_size:            int = 4,
-        length_penalty:       float = 0.6,
-    ) -> dict:
-        """
-        Inferenza completa landmark → gloss → translation.
-
-        Ritorna:
-            {
-              "gloss_ids":    list[list[int]],   # token id gloss per campione
-              "gloss_texts":  list[str],          # gloss decodificati
-              "trans_ids":    list[list[int]],   # token id traduzione
-              "trans_texts":  list[str],          # traduzioni finali
-            }
-        """
-        device = src.device
-        B = src.size(0)
-
-        # ── Stadio 1: landmark → gloss ────────
-        self.model1.eval()
-        gloss_ids_list = self.model1.greedy_decode(
-            src=src,
-            bos_id=self.gloss_bos_id,
-            eos_id=self.gloss_eos_id,
-            max_len=max_gloss_len,
-            src_key_padding_mask=src_key_padding_mask,
-        )  # list[list[int]], lunghezza variabile
-
-        gloss_texts = [self.gloss_tok.decode(ids) for ids in gloss_ids_list]
-
-        # ── Padding gloss per Modello 2 ───────
-        # Aggiungi bos/eos e padda al batch
-        gloss_with_special = [
-            [self.gloss_bos_id] + ids + [self.gloss_eos_id]
-            for ids in gloss_ids_list
-        ]
-        max_g = max(len(g) for g in gloss_with_special)
-        gloss_padded = torch.full(
-            (B, max_g), self.gloss_pad_id, dtype=torch.long, device=device
-        )
-        gloss_mask = torch.ones(B, max_g, dtype=torch.bool, device=device)
-        for i, g in enumerate(gloss_with_special):
-            gloss_padded[i, : len(g)] = torch.tensor(g, dtype=torch.long, device=device)
-            gloss_mask[i, : len(g)] = False   # False = non padding
-
-        # ── Stadio 2: gloss → translation ─────
-        self.model2.eval()
-        if decode_mode == "beam":
-            # Beam search: un esempio alla volta
-            trans_ids_list = []
-            for i in range(B):
-                ids = self.model2.beam_search(
-                    gloss_ids=gloss_padded[i : i + 1],
-                    bos_id=self.trans_bos_id,
-                    eos_id=self.trans_eos_id,
-                    beam_size=beam_size,
-                    max_len=max_trans_len,
-                    length_penalty=length_penalty,
-                    gloss_key_padding_mask=gloss_mask[i : i + 1],
-                )
-                trans_ids_list.append(ids)
-        else:
-            trans_ids_list = self.model2.greedy_decode(
-                gloss_ids=gloss_padded,
-                bos_id=self.trans_bos_id,
-                eos_id=self.trans_eos_id,
-                max_len=max_trans_len,
-                gloss_key_padding_mask=gloss_mask,
-            )
-
-        trans_texts = [self.trans_tok.decode(ids) for ids in trans_ids_list]
-
-        return {
-            "gloss_ids":   gloss_ids_list,
-            "gloss_texts": gloss_texts,
-            "trans_ids":   trans_ids_list,
-            "trans_texts": trans_texts,
-        }

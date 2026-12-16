@@ -387,7 +387,7 @@ The landmark representation intentionally prioritizes body pose, hand motion, an
 └── transformer_only/          # data loading, models, training and evaluation
     ├── data/phoenix_loader.py
     ├── models/transformer.py  # stage 1: SignLanguageTransformer
-    ├── two_stage.py           # stage 2: GlossToTextTransformer + pipeline
+    ├── two_stage.py           # stage 2 custom: GlossToTextTransformer
     ├── train.py / train_stage2.py
     ├── evaluate.py, bleu.py, rouge.py, ctc_decode.py
     ├── attention_visualizer.py

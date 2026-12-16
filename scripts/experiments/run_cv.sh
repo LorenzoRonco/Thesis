@@ -1,4 +1,5 @@
 #!/bin/bash
+# ARCHIVIATO, non più usato: Stage 2 custom con cross-validation (peggiore); tenuto solo per riprodurre i risultati in docs/experiments.md.
 # Cross-validation a 5 fold per lo Stage 2 + riaddestramento deterministico completo.
 set -e
 cd "$(dirname "$0")/../.." && mkdir -p logs

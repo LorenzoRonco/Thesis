@@ -1,4 +1,5 @@
 #!/bin/bash
+# ARCHIVIATO, non più usato: griglia di decoding mT5 (non trasferisce al test); tenuto solo per riprodurre i risultati in docs/experiments.md.
 # Secondo seed di mT5-small + taratura della decodifica sul dev per entrambi i seed.
 set -e
 cd "$(dirname "$0")/../.." && mkdir -p logs

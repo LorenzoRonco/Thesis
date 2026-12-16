@@ -46,8 +46,6 @@ from pathlib import Path
 
 import numpy as np
 import torch
-import torch.nn.functional as F
-from torch.amp import autocast
 from torch.utils.data import DataLoader
 
 try:
@@ -185,7 +183,7 @@ def _print_metrics(results: dict, mode: str, num_examples: int = 5):
 
     if mode == "stage1":
         print(f"\n  WER gloss:  {results['wer_gloss']:.2%}  ← metrica principale Stage 1")
-        print(f"\n  BLEU gloss (indicativo):")
+        print("\n  BLEU gloss (indicativo):")
         print(f"    BLEU-1: {results['bleu_1']:.2f}")
         print(f"    BLEU-4: {results['bleu_4']:.2f}")
 
@@ -196,12 +194,12 @@ def _print_metrics(results: dict, mode: str, num_examples: int = 5):
             print("  (pipeline completa: landmark → gloss → translation)")
             print(f"\n  WER gloss intermedio: {results.get('wer_gloss', float('nan')):.2%}")
 
-        print(f"\n  BLEU (bleu.py PHOENIX):")
+        print("\n  BLEU (bleu.py PHOENIX):")
         print(f"    BLEU-1: {results['bleu_1']:.2f}")
         print(f"    BLEU-2: {results['bleu_2']:.2f}")
         print(f"    BLEU-3: {results['bleu_3']:.2f}")
         print(f"    BLEU-4: {results['bleu_4']:.2f}  ← metrica principale")
-        print(f"\n  ROUGE (rouge.py PHOENIX):")
+        print("\n  ROUGE (rouge.py PHOENIX):")
         print(f"    ROUGE-1 F1: {results['rouge_1_f']:.2f}  "
               f"P={results['rouge_1_p']:.2f}  R={results['rouge_1_r']:.2f}")
         print(f"    ROUGE-2 F1: {results['rouge_2_f']:.2f}  "
@@ -212,14 +210,14 @@ def _print_metrics(results: dict, mode: str, num_examples: int = 5):
     div = results.get("diversity", {})
     sim = results.get("similarity", {})
     if div:
-        print(f"\n  Output Diversity:")
+        print("\n  Output Diversity:")
         print(f"    parole uniche: {div['unique_words']} / {div['total_words']} "
               f"({div['vocab_coverage']:.1%})")
         print(f"    entropia: {div['entropy']:.3f}")
         print(f"    top-10 word ratio: {div['top_10_word_ratio']:.1%}")
         print(f"    più frequente: '{div['most_common_word'][0]}' ({div['most_common_word'][1]}x)")
     if sim:
-        print(f"\n  Output Similarity:")
+        print("\n  Output Similarity:")
         print(f"    avg similarity: {sim['avg_similarity']:.3f}")
         print(f"    coppie identiche/quasi (>0.95): {sim['identical_or_near_count']}")
         if sim["avg_similarity"] > 0.8:
@@ -461,7 +459,6 @@ def _build_model2(cfg: dict, device: torch.device,
 def evaluate_stage1(cfg: dict) -> dict:
     """Valuta il Modello 1 (landmark → gloss). Metrica: WER sui gloss."""
     device  = torch.device(cfg["device"] if torch.cuda.is_available() else "cpu")
-    use_amp = cfg.get("use_amp", False) and device.type == "cuda"
 
     # Tokenizer gloss (target_field='orth')
     stage1_dir    = Path(cfg.get("stage1_dir", "outputs/phoenix_run1"))
@@ -565,10 +562,8 @@ def evaluate_stage2(cfg: dict) -> dict:
     il Modello 2 se il Modello 1 fosse perfetto.
     """
     import csv as _csv
-    from functools import partial as _partial
 
     device  = torch.device(cfg["device"] if torch.cuda.is_available() else "cpu")
-    use_amp = cfg.get("use_amp", False) and device.type == "cuda"
 
     # Tokenizer gloss
     stage1_dir     = Path(cfg.get("stage1_dir", "outputs/phoenix_run1"))
@@ -662,7 +657,6 @@ def evaluate_pipeline(cfg: dict) -> dict:
       - BLEU/ROUGE sulla traduzione finale (qualità complessiva)
     """
     device  = torch.device(cfg["device"] if torch.cuda.is_available() else "cpu")
-    use_amp = cfg.get("use_amp", False) and device.type == "cuda"
 
     # Tokenizer
     stage1_dir      = Path(cfg.get("stage1_dir", "outputs/phoenix_run1"))
@@ -904,7 +898,6 @@ def main():
                         help="Pipeline: salva anche le N ipotesi di glosse migliori del beam (con --save_hyps)")
     parser.add_argument("--num_examples",         type=int,   default=5)
     parser.add_argument("--device",               type=str,   default="cuda")
-    parser.add_argument("--use_amp",              action="store_true")
 
     # Pesi landmark (override)
     parser.add_argument("--pose_weight",          type=float, default=None)

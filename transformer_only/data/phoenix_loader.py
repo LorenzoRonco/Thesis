@@ -34,7 +34,6 @@ Normalizzazione:
 import csv
 import random
 import re
-from collections import defaultdict
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -42,7 +41,6 @@ import numpy as np
 import torch
 from torch import Tensor
 from torch.utils.data import Dataset, DataLoader, Sampler
-from torch.nn.utils.rnn import pad_sequence
 
 
 # ─────────────────────────────────────────────
@@ -51,13 +49,7 @@ from torch.nn.utils.rnn import pad_sequence
 N_LANDMARKS = 94
 RAW_DIMS    = 4                          # su disco: x, y, z, confidence
 N_DIMS      = 3                          # al modello: x, y, z
-FEAT_DIM    = N_LANDMARKS * N_DIMS       # 282
 
-# Slices per gruppo di landmark
-POSE_LANDMARKS       = 17
-LEFT_HAND_LANDMARKS  = 21
-RIGHT_HAND_LANDMARKS = 21
-FACE_LANDMARKS       = 35               # mouth+eyes+nose+eyebrows = 12+8+8+1+3+3
 
 def to_xyz(arr: np.ndarray) -> np.ndarray:
     """(T, 94, 4) o (T, 376) su disco → (T, 94, 3): scarta la confidence."""
@@ -146,8 +138,6 @@ def hflip_landmarks(lm: Tensor) -> Tensor:
     lm[..., 0] = torch.where(detected, 1.0 - lm[..., 0], lm[..., 0])
     return lm[:, LAYOUTS[lm.shape[1]][1]]
 
-
-POSE_SLICE, LEFT_HAND_SLICE, RIGHT_HAND_SLICE, FACE_SLICE = layout_slices(N_LANDMARKS)
 
 
 # ─────────────────────────────────────────────

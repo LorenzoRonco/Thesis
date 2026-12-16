@@ -1,4 +1,5 @@
 #!/bin/bash
+# ARCHIVIATO, non più usato: Stage 2 custom con rumore sulle glosse (peggiore); tenuto solo per riprodurre i risultati in docs/experiments.md.
 set -e
 cd "$(dirname "$0")/../.." && mkdir -p logs
 PY=.venv/bin/python

@@ -1,3 +1,4 @@
+# ARCHIVIATO, non più usato: test del rumore sulle glosse dello Stage 2 custom (scartato); tenuto solo per riprodurre i risultati in docs/experiments.md.
 """Self-check del rumore sulle glosse dello Stage 2. Esegui: .venv/bin/python tests/test_gloss_noise.py"""
 import random
 import sys

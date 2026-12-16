@@ -1,3 +1,4 @@
+# Stage 2 custom ARCHIVIATO (il best usa train_stage2_t5.py); set_global_seed è ancora usato ovunque.
 #!/usr/bin/env python3
 """
 train_stage2.py
@@ -45,7 +46,6 @@ import torch.nn as nn
 from torch.optim import AdamW
 from torch.amp import GradScaler, autocast
 from torch.utils.data import Dataset, DataLoader
-from torch.nn.utils.rnn import pad_sequence
 import numpy as np
 
 try:
@@ -215,7 +215,6 @@ def collate_stage2(batch: list[dict], gloss_pad_id: int, trans_pad_id: int) -> d
     tgt_input  = trans_padded[:, :-1]
     tgt_output = trans_padded[:, 1:]
     tgt_in_mask  = trans_mask[:, :-1]
-    tgt_out_mask = trans_mask[:, 1:]
 
     return {
         "gloss":                   gloss_padded,
@@ -572,7 +571,7 @@ def main():
     best_epoch = 0
     epoch_history: list[dict] = []
 
-    print(f"\n[STAGE2] Inizio training gloss→translation")
+    print("\n[STAGE2] Inizio training gloss→translation")
     print(f"  epochs={cfg['epochs']} | lr={cfg['lr']} | batch={cfg['batch_size']} | seed={cfg['seed']}\n")
 
     for epoch in range(1, cfg["epochs"] + 1):

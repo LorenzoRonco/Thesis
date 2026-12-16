@@ -30,7 +30,6 @@ from collections import defaultdict
 import logging
 import argparse
 import csv
-import glob
 from pathlib import Path
 from urllib.request import urlretrieve
 
@@ -133,7 +132,6 @@ def _average_buckets(points: list[list[float]], n_out: int) -> list[list[float]]
     if not points:
         return [[0.0, 0.0, 0.0, 0.0]] * n_out
     arr = np.array(points, dtype=np.float32)
-    indices = np.round(np.linspace(0, len(arr) - 1, n_out)).astype(int)
     # Group into consecutive buckets
     bucket_size = len(arr) / n_out
     out = []

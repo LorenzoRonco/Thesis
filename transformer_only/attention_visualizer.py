@@ -281,9 +281,9 @@ class AttentionVisualizer:
             print(f"  Entropy ratio: {entropy_ratio:.2%} (100% = uniforme)")
             
             if entropy_ratio > 0.9:
-                print(f"  ⚠️  ATTENZIONE QUASI UNIFORME! Il decoder potrebbe ignorare l'encoder!")
+                print("  ⚠️  ATTENZIONE QUASI UNIFORME! Il decoder potrebbe ignorare l'encoder!")
             elif entropy_ratio < 0.1:
-                print(f"  ✓ Attenzione focalizzata su specifiche posizioni encoder")
+                print("  ✓ Attenzione focalizzata su specifiche posizioni encoder")
             
             # Mostra top-k posizioni encoder per alcuni token decoder
             print(f"\n  Top {top_k} encoder positions per selected decoder tokens:")

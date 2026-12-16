@@ -1,3 +1,4 @@
+# Cross-validation dello Stage 2 custom ARCHIVIATA; read_rows è ancora usato da train_stage2_t5.py.
 """Glosse predette "fuori campione" sul train per addestrare lo Stage 2 su errori reali dello Stage 1.
 
   split   : divide il CSV di train in K fold → fold{i}_train.csv / fold{i}_heldout.csv

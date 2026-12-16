@@ -1,3 +1,4 @@
+# ARCHIVIATO, non più usato: test di interp_hands.py (scartato); tenuto solo per riprodurre i risultati in docs/experiments.md.
 """Self-check dell'interpolazione delle mani. Esegui: .venv/bin/python tests/test_interp_hands.py"""
 import sys
 from pathlib import Path

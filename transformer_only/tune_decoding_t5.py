@@ -1,3 +1,4 @@
+# ARCHIVIATO, non più usato: griglia di decoding mT5 (non trasferisce al test); tenuto solo per riprodurre i risultati in docs/experiments.md.
 """Taratura di beam size e length penalty di uno stage 2 T5, scelta SOLO sul dev (glosse predette).
 
 Il test si valuta una volta sola, con la configurazione scelta. Esempio:

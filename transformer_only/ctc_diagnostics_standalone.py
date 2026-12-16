@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# ARCHIVIATO, non più usato: diagnostica CTC, non aggiornata a --stats_valid_only/--presence_flags; tenuto solo per riprodurre i risultati in docs/experiments.md.
 """
 Standalone CTC diagnostics script for PHOENIX-2014-T checkpoints produced by train.py.
 
@@ -259,7 +260,7 @@ def main():
     if missing_keys or unexpected_keys:
         print(f"[CTC_DIAG] Warning: non-strict checkpoint load. Missing keys: {missing_keys}; unexpected keys: {unexpected_keys}")
     model.eval()
-    print(f"[CTC_DIAG] Model loaded and set to eval mode")
+    print("[CTC_DIAG] Model loaded and set to eval mode")
 
     if not has_ctc_head:
         print(
@@ -330,7 +331,6 @@ def main():
     all_ctc_decoded = []
     all_decoder_hyps = []
     all_refs = []
-    all_ctc_stats = []
 
     with torch.no_grad():
         collected_examples = 0

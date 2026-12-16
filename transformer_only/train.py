@@ -38,9 +38,8 @@ sys.path.insert(0, str(REPO_ROOT))
 
 import torch
 from torch import Tensor
-import torch.nn as nn
 from torch.optim import AdamW
-from torch.amp import GradScaler, autocast
+from torch.amp import GradScaler
 import numpy as np
 import math
 from dataclasses import dataclass
@@ -824,7 +823,7 @@ def main():
     best_epoch = 0
     epoch_history: list[dict[str, Any]] = []
 
-    print(f"\n[TRAIN] Inizio training su PHOENIX-2014-T")
+    print("\n[TRAIN] Inizio training su PHOENIX-2014-T")
     print(f"  target_field={cfg['target_field']} | epochs={cfg['epochs']} | "
           f"lr={cfg['lr']} | batch_size={cfg['batch_size']}")
     print(f"  feat_dim={cfg['feat_dim']} | hand_weight={cfg['hand_weight']} | "
@@ -985,7 +984,7 @@ def main():
 
     metrics_json_path, metrics_csv_path = save_epoch_history(output_dir, epoch_history, "epoch_metrics")
     bleu4_plot_path = plot_bleu4_trend(output_dir, epoch_history, "epoch_metrics")
-    print(f"\n[TRAIN] Completato!")
+    print("\n[TRAIN] Completato!")
     print(f"[TRAIN] Best BLEU-4: {best_bleu:.4f} all'epoca {best_epoch}")
     print(f"[TRAIN] Storico metriche per epoca salvato in: {metrics_json_path} e {metrics_csv_path}")
     print(f"[TRAIN] Trend BLEU-4 salvato in: {bleu4_plot_path}")

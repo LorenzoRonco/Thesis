@@ -11,7 +11,6 @@ import sys
 import cv2
 import numpy as np
 import importlib.util
-import mediapipe as mp
 
 
 def load_landmark_extractor_module(repo_root: Path):
