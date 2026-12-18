@@ -39,3 +39,32 @@ m, s = _compute_landmark_stats([{"npy_path": str(d / "a.npy")}], valid_only=True
 assert m.shape == (N * 3 + 3,) and np.isfinite(m).all() and np.isfinite(s).all()
 assert np.allclose(m[-3:], center[:2].mean(0), atol=1e-6), "stats del centro solo sui frame con il viso"
 print("face_local ok")
+
+# ── Mani (hand_local): centro = polso (0), scala = polso→nocca del medio (9) ──
+from transformer_only.data.phoenix_loader import local_parts  # noqa: E402
+
+_, ls, rs, _ = layout_slices(N)
+hand = rng.uniform(-0.05, 0.05, (21, 3)).astype(np.float32)
+hand[0] = 0.0                                   # polso nell'origine della forma
+hand[9, :2] = [0.0, 0.04]                       # polso→nocca del medio lungo 0.04
+fist = hand.copy()
+fist[[8, 12, 16, 20]] *= 0.3                    # dita chiuse: box più piccolo, stessa scala polso→nocca
+lm2 = lm.copy()
+lm2[0, ls] = 0.4 + hand
+lm2[1, ls] = 0.6 + 1.5 * hand                   # stessa mano spostata e più vicina alla camera
+lm2[2, ls] = 0.4 + fist
+lm2[:, rs] = 0.0                                # mano dx mai rilevata
+out2, cen2, parts = local_parts(lm2, face=True, hands=True)
+assert parts == [fs, ls, rs] and cen2.shape == (3, 9)
+assert np.allclose(out2[:, fs], out[:, fs]) and np.allclose(cen2[:, :3], center), "viso come face_local"
+assert np.allclose(out2[0, ls], out2[1, ls], atol=1e-5), "forma invariante a posizione e scala"
+assert np.allclose(out2[0, ls][0], 0) and np.allclose(cen2[0, 3:6], 0.4), "polso = centro"
+assert not np.allclose(out2[2, ls], out2[0, ls]), "pugno e mano aperta restano diversi"
+assert (out2[:, rs] == 0).all() and (cen2[:, 6:] == 0).all(), "mano assente: tutto 0"
+assert np.array_equal(out2[:, :ls.start], lm2[:, :ls.start]), "corpo invariato"
+np.save(d / "b.npy", np.concatenate([lm2, np.ones((3, N, 1), np.float32)], -1))
+m2, _ = _compute_landmark_stats([{"npy_path": str(d / "b.npy")}], valid_only=True,
+                                face_local_coords=True, hand_local_coords=True)
+assert m2.shape == (N * 3 + 9,) and np.isfinite(m2).all()
+assert np.allclose(m2[-6:-3], cen2[:, 3:6].mean(0), atol=1e-6) and np.allclose(m2[-3:], 0), "stats dei polsi"
+print("hand_local ok")

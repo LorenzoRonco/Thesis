@@ -130,24 +130,48 @@ def layout_slices(n_landmarks: int) -> tuple[slice, slice, slice, slice]:
     return slice(0, p), slice(p, p + 21), slice(p + 21, p + 42), slice(p + 42, n_landmarks)
 
 
-def face_local(lm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(T, N, 3) → (copia con il viso in coordinate locali, centro del viso (T, 3)).
+def part_local(lm: np.ndarray, sl: slice, ref: Optional[tuple[int, int]] = None) -> tuple[np.ndarray, np.ndarray]:
+    """(T, N, 3) → (copia con la parte sl in coordinate locali, centro della parte (T, 3)).
 
-    Per ogni frame: viso = (viso - centro) / dimensione, dove centro e dimensione (diagonale x/y del box)
-    usano solo i punti rilevati. Così il movimento espressivo non è schiacciato dallo spostamento della testa
-    nella standardizzazione. Punti e frame senza viso restano a 0.
+    Per ogni frame: parte = (parte - centro) / dimensione, usando solo i punti rilevati. Così il movimento
+    interno (espressione, forma della mano) non è schiacciato dallo spostamento della parte nella
+    standardizzazione. Punti e frame senza la parte restano a 0.
+    ref=None (viso): centro = media dei punti, dimensione = diagonale x/y del box.
+    ref=(i, j) (mano): centro = punto i, dimensione = distanza x/y i→j; il box di una mano cambia con la
+    forma (pugno vs mano aperta) e normalizzarlo cancellerebbe proprio la forma.
     """
     lm = lm.copy()
-    fs = layout_slices(lm.shape[1])[3]
-    face = lm[:, fs]
-    det = (np.abs(face).sum(-1) > 0)[..., None]                       # (T, F, 1)
+    part = lm[:, sl]
+    det = (np.abs(part).sum(-1) > 0)[..., None]                       # (T, F, 1)
     cnt = det.sum(1)                                                  # (T, 1)
-    center = (face * det).sum(1) / np.maximum(cnt, 1)                 # (T, 3)
-    xy_max = np.where(det, face, -np.inf)[..., :2].max(1)
-    xy_min = np.where(det, face, np.inf)[..., :2].min(1)
-    size = np.where(cnt > 0, np.linalg.norm(xy_max - xy_min, axis=-1, keepdims=True), 1.0)
-    lm[:, fs] = np.where(det, (face - center[:, None]) / np.maximum(size, 1e-6)[:, None], 0.0)
+    if ref is None:
+        center = (part * det).sum(1) / np.maximum(cnt, 1)             # (T, 3)
+        xy_max = np.where(det, part, -np.inf)[..., :2].max(1)
+        xy_min = np.where(det, part, np.inf)[..., :2].min(1)
+        size = np.where(cnt > 0, np.linalg.norm(xy_max - xy_min, axis=-1, keepdims=True), 1.0)
+    else:
+        i, j = ref
+        center = part[:, i] * det[:, i]
+        size = np.where(det[:, i] & det[:, j],
+                        np.linalg.norm(part[:, j, :2] - part[:, i, :2], axis=-1, keepdims=True), 1.0)
+    lm[:, sl] = np.where(det, (part - center[:, None]) / np.maximum(size, 1e-6)[:, None], 0.0)
     return lm, center.astype(lm.dtype)
+
+
+def face_local(lm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Viso in coordinate locali (vedi part_local)."""
+    return part_local(lm, layout_slices(lm.shape[1])[3])
+
+
+def local_parts(lm: np.ndarray, face: bool = False, hands: bool = False) -> tuple[np.ndarray, np.ndarray, list[slice]]:
+    """Viso e/o mani in coordinate locali → (lm, centri (T, 3·k) in ordine viso, mano sx, mano dx, slice delle parti)."""
+    _, ls, rs, fs = layout_slices(lm.shape[1])
+    parts = ([(fs, None)] if face else []) + ([(ls, (0, 9)), (rs, (0, 9))] if hands else [])  # 0 polso, 9 nocca del medio
+    centers = []
+    for sl, ref in parts:
+        lm, c = part_local(lm, sl, ref)
+        centers.append(c)
+    return lm, np.concatenate(centers, 1), [sl for sl, _ in parts]
 
 
 def hflip_landmarks(lm: Tensor) -> Tensor:
@@ -328,8 +352,10 @@ class PhoenixDataset(Dataset):
         zero_missing: bool = False,
         presence_flags: bool = False,
         face_local: bool = False,
+        hand_local: bool = False,
     ):
         self.face_local      = face_local     # viso in coordinate locali + centro del viso come 3 feature in più
+        self.hand_local      = hand_local     # mani in coordinate locali (polso) + posizione dei polsi come 6 feature in più
         self.hflip_prob      = hflip_prob
         self.zero_missing    = zero_missing   # punti non rilevati → 0 dopo la standardizzazione
         self.presence_flags  = presence_flags # +4 feature: corpo/mano sx/mano dx/viso rilevati (0/1)
@@ -363,7 +389,7 @@ class PhoenixDataset(Dataset):
         if self.samples and self._norm_mean is not None:
             try:
                 first = to_xyz(np.load(self.samples[0]["npy_path"], mmap_mode="r"))
-                feat_dim_ds = int(first.shape[1] * first.shape[2]) + (3 if face_local else 0)
+                feat_dim_ds = int(first.shape[1] * first.shape[2]) + 3 * (face_local + 2 * hand_local)
                 if self._norm_mean.shape[0] != feat_dim_ds:
                     print(
                         f"[PhoenixDataset] Warning: normalize_stats dim "
@@ -441,23 +467,23 @@ class PhoenixDataset(Dataset):
         missing = lm.abs().sum(-1) == 0   # (T, N) punti non rilevati (prima della clip)
 
         center = None
-        if self.face_local:
-            assert self.zero_missing, "face_local richiede stats_valid_only"
-            lm_np, center = face_local(lm.numpy())
+        if self.face_local or self.hand_local:
+            assert self.zero_missing, "face_local/hand_local richiedono stats_valid_only"
+            lm_np, center, parts = local_parts(lm.numpy(), self.face_local, self.hand_local)
             lm, center = torch.from_numpy(lm_np), torch.from_numpy(center)
-            face_missing = missing[:, layout_slices(n_landmarks)[3]].all(1)   # (T,) frame senza viso
+            part_missing = torch.stack([missing[:, s].all(1) for s in parts], 1).repeat_interleave(3, 1)  # (T, 3·k)
 
         # ── Standardizzazione per-feature ─────────────────────────────
         # Applica mean/std calcolati sul training set.
         if self._norm_mean is not None and self._norm_std is not None:
             T    = lm.shape[0]
             flat = lm.reshape(T, feat_dim).numpy()                 # (T, 282)
-            if center is not None:   # le ultime 3 stats sono quelle del centro del viso
+            if center is not None:   # le ultime 3·k stats sono quelle dei centri delle parti
                 flat = np.concatenate([flat, center.numpy()], 1)
             flat = (flat - self._norm_mean) / (self._norm_std + 1e-6)
             if center is not None:
                 center = torch.from_numpy(flat[:, feat_dim:]).float()
-                center[face_missing] = 0.0
+                center[part_missing] = 0.0
                 flat = flat[:, :feat_dim]
             lm   = torch.from_numpy(np.ascontiguousarray(flat)).float().view(T, n_landmarks, N_DIMS)
             if self.zero_missing:
@@ -481,9 +507,10 @@ class PhoenixDataset(Dataset):
                 flags = [(~missing[:, s]).any(1) for s in layout_slices(n_landmarks)]
                 lm = torch.cat([lm, torch.stack(flags, 1).float()], 1)   # (T, feat_dim + 4)
             if center is not None:
-                lm = torch.cat([lm, center], 1)                         # (T, ... + 3)
+                lm = torch.cat([lm, center], 1)                         # (T, ... + 3·k)
         else:
-            assert not (self.presence_flags or self.face_local), "presence_flags/face_local richiedono flatten_landmarks=True"
+            assert not (self.presence_flags or self.face_local or self.hand_local), \
+                "presence_flags/face_local/hand_local richiedono flatten_landmarks=True"
 
         # ── Tokenizzazione target ─────────────────────────────────────
         tgt_ids = self.tokenizer.encode(sample["target"], add_special_tokens=True)
@@ -677,13 +704,15 @@ def build_tokenizer(
 
 
 def _compute_landmark_stats(samples: list[dict], valid_only: bool = False,
-                            face_local_coords: bool = False) -> tuple[np.ndarray, np.ndarray]:
+                            face_local_coords: bool = False,
+                            hand_local_coords: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """
     Calcola mean/std per-feature (shape: n. punti × 3, solo x/y/z) sul dataset.
     valid_only: per ogni punto contano solo i frame in cui è rilevato (non tutto 0).
-    face_local_coords: stats sul viso in coordinate locali, più 3 stats finali per il centro del viso.
+    face_local_coords / hand_local_coords: stats su viso / mani in coordinate locali, più 3 stats finali
+    per ogni centro (viso, mano sx, mano dx).
     """
-    assert valid_only or not face_local_coords, "face_local richiede valid_only"
+    assert valid_only or not (face_local_coords or hand_local_coords), "face_local/hand_local richiedono valid_only"
     ssum  = ssq = 0.0
     count = 0
     for sample in samples:
@@ -691,11 +720,12 @@ def _compute_landmark_stats(samples: list[dict], valid_only: bool = False,
             arr = to_xyz(np.load(sample["npy_path"], mmap_mode="r")).astype(np.float32)
             n = (np.repeat(np.abs(arr).sum(-1) > 0, 3, axis=1) if valid_only
                  else np.ones((arr.shape[0], arr.shape[1] * 3), bool))   # (T, 282) frame validi
-            if face_local_coords:   # clamp come nel dataset: z del viso è spesso < 0 e verrebbe tagliata solo lì
-                arr, center = face_local(np.clip(arr, 0.0, 1.0))
-                has_face = (np.abs(center).sum(-1) > 0)[:, None].repeat(3, 1)
-                arr = np.concatenate([arr.reshape(arr.shape[0], -1), center], 1)
-                n = np.concatenate([n, has_face], 1)
+            if face_local_coords or hand_local_coords:   # clamp come nel dataset: z del viso è spesso < 0
+                arr, center, _ = local_parts(np.clip(arr, 0.0, 1.0), face_local_coords, hand_local_coords)
+                T = arr.shape[0]
+                has = (np.abs(center.reshape(T, -1, 3)).sum(-1) > 0).repeat(3, 1)   # centri solo dove la parte c'è
+                arr = np.concatenate([arr.reshape(T, -1), center], 1)
+                n = np.concatenate([n, has], 1)
             arr = arr.reshape(arr.shape[0], -1)   # (T, 282)
             ssum  += arr.sum(axis=0, dtype=np.float64)   # i punti mancanti valgono 0: non sommano
             ssq   += (arr ** 2).sum(axis=0, dtype=np.float64)
@@ -737,6 +767,7 @@ def build_dataloaders(
     stats_valid_only:    bool = False,
     presence_flags:      bool = False,
     face_local:          bool = False,
+    hand_local:          bool = False,
     generator: Optional[torch.Generator] = None,
     worker_init_fn: Optional[Callable[[int], None]] = None,
 ) -> dict[str, DataLoader]:
@@ -775,7 +806,7 @@ def build_dataloaders(
                 f"su {len(train_samples)} file..."
             )
             mean, std = _compute_landmark_stats(train_samples, valid_only=stats_valid_only,
-                                                face_local_coords=face_local)
+                                                face_local_coords=face_local, hand_local_coords=hand_local)
             normalize_stats = {"mean": mean, "std": std}
             print("[build_dataloaders] Stats calcolate.")
     except Exception as e:
@@ -815,6 +846,7 @@ def build_dataloaders(
             zero_missing=stats_valid_only,
             presence_flags=presence_flags,
             face_local=face_local,
+            hand_local=hand_local,
         )
 
         if use_bucketing:

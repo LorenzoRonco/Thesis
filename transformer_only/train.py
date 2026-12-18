@@ -530,6 +530,8 @@ def main():
                         help="Mean/std solo sui punti rilevati e punti mancanti a 0 dopo la standardizzazione (default: no)")
     parser.add_argument("--face_local", action="store_true", default=None,
                         help="Viso in coordinate locali (centro e dimensione del viso) + centro come 3 feature; richiede --stats_valid_only")
+    parser.add_argument("--hand_local", action="store_true", default=None,
+                        help="Mani in coordinate locali (polso, scala polso→nocca del medio) + polsi come 6 feature; richiede --stats_valid_only")
     parser.add_argument("--presence_flags", action="store_true", default=None,
                         help="Aggiunge 4 feature di presenza (corpo, mano sx, mano dx, viso) per frame (default: no)")
     parser.add_argument("--lambda_ctc", type=float, default=None, help="Peso della loss CTC (default 0.7)")
@@ -664,6 +666,8 @@ def main():
         cfg["presence_flags"] = True
     if args.face_local:
         cfg["face_local"] = True
+    if args.hand_local:
+        cfg["hand_local"] = True
     if args.lambda_ctc is not None:
         cfg["lambda_ctc"] = args.lambda_ctc
 
@@ -728,6 +732,7 @@ def main():
         stats_valid_only=cfg.get("stats_valid_only", False),
         presence_flags=cfg.get("presence_flags", False),
         face_local=cfg.get("face_local", False),
+        hand_local=cfg.get("hand_local", False),
         # [FIX 3] Passa generator e worker_init_fn — se build_dataloaders li supporta
         # In caso contrario, applicarli manualmente al DataLoader restituito (vedi sotto)
         generator=dl_generator,
@@ -758,7 +763,7 @@ def main():
 
     # feat_dim dai dati: dipende dal layout dei landmark (94 o 127 punti × x, y, z)
     first = np.load(train_loader.dataset.samples[0]["npy_path"], mmap_mode="r")
-    cfg["feat_dim"] = int(first.shape[1]) * 3 + (4 if cfg.get("presence_flags") else 0) + (3 if cfg.get("face_local") else 0)
+    cfg["feat_dim"] = int(first.shape[1]) * 3 + (4 if cfg.get("presence_flags") else 0) + 3 * (cfg.get("face_local", False) + 2 * cfg.get("hand_local", False))
 
     # ─────── Modello ──────────────────────────────────────
     print("[TRAIN] Costruzione modello...")
