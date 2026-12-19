@@ -504,6 +504,7 @@ def main():
     parser.add_argument("--tokenizer_min_freq", type=int, default=None)
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--lr", type=float, default=None)
+    parser.add_argument("--warmup_steps", type=int, default=None, help="Step di warmup lineare del lr (default 4000)")
     parser.add_argument("--batch_size", type=int, default=None)
     parser.add_argument("--dropout", type=float, default=None)
     parser.add_argument("--weight_decay", type=float, default=None, help="Weight decay di AdamW (default 1e-4)")
@@ -628,6 +629,8 @@ def main():
         cfg["epochs"] = args.epochs
     if args.lr is not None:
         cfg["lr"] = args.lr
+    if args.warmup_steps is not None:
+        cfg["warmup_steps"] = args.warmup_steps
     if args.batch_size is not None:
         cfg["batch_size"] = args.batch_size
     if args.dropout is not None:
