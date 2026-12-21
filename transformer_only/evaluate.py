@@ -878,8 +878,8 @@ def main():
                         help="Override esplicito della cartella landmarks di valutazione")
     parser.add_argument("--train_csv",            type=str, default=None,
                         help="CSV training (per stats normalizzazione)")
-    parser.add_argument("--train_landmarks_dir",  type=str,
-                        default="dataset/landmarks_train")
+    parser.add_argument("--train_landmarks_dir",  type=str, default=None,
+                        help="Landmarks di training per le stats (default: quella salvata nel checkpoint)")
 
     # Inferenza
     parser.add_argument("--batch_size",           type=int,   default=8)

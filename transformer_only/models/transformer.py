@@ -398,7 +398,7 @@ class SignLanguageTransformer(nn.Module):
         max_src_len:    int   = 1024,
         max_tgt_len:    int   = 256,
         pad_id:         int   = 0,
-        label_smoothing: float = 0.1,   # era 0.3: più alto confonde la predizione di EOS → più inserzioni
+        label_smoothing: float = 0.1,   # non usato: la loss in train.py è CE semplice
         src_embedding_type: str = "temporal_cnn",
         temporal_kernel_size: int = 5,
         temporal_blocks: int = 3,

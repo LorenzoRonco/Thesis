@@ -435,7 +435,7 @@ The main training configuration is defined in [transformer_only/train.py](transf
 - `num_dec_layers`: `3`
 - `dim_feedforward`: `2048`
 - `dropout`: `0.3`
-- `label_smoothing`: `0.1`
+- `label_smoothing`: `0.1` (stored but unused: the loss is plain CE)
 - `max_src_len`: `256`
 - `max_tgt_len`: `128`
 - `src_embedding_type`: `temporal_cnn`

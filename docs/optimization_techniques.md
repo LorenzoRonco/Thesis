@@ -43,10 +43,8 @@ Custom `WarmupCosineScheduler`: linear warmup for `warmup_steps`, then cosine de
 
 ## Label smoothing
 
-Smoothed cross-entropy (default `0.1`).
-
-- **Why:** better generalisation and less over-confident predictions.
-- **Config:** `label_smoothing`.
+**Not applied.** `label_smoothing` (0.1) is stored in the config and passed to the model, but the loss in
+`train.py:_compute_loss` is plain cross-entropy: every Stage 1 run so far trained without smoothing.
 
 ## Composite loss: CE + CTC
 
