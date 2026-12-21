@@ -43,17 +43,19 @@ from torch.amp import GradScaler
 import numpy as np
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Optional
 import torch.nn.functional as F
 
 try:
     from .data.phoenix_loader import build_tokenizer, build_dataloaders, SentenceTokenizer
     from .models.transformer import SignLanguageTransformer
     from .bleu import compute_bleu as _phoenix_compute_bleu
+    from .gloss_categories import is_number
 except ImportError:  # pragma: no cover - fallback for direct script execution
     from transformer_only.data.phoenix_loader import build_tokenizer, build_dataloaders, SentenceTokenizer
     from transformer_only.models.transformer import SignLanguageTransformer
     from transformer_only.bleu import compute_bleu as _phoenix_compute_bleu
+    from transformer_only.gloss_categories import is_number
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -243,6 +245,7 @@ def _compute_loss(
     gal_weight: float = 0.0,
     gal_sigma: float = 0.0,
     lambda_ctc: float = 0.0,
+    token_weight: Optional[torch.Tensor] = None,
 ) -> _LossOutputs:
     ce_logits = logits[0]
     ctc_logits = logits[1] if len(logits) > 1 else None
@@ -253,11 +256,16 @@ def _compute_loss(
     tgt_output = batch["tgt_output"]
     tgt_out_mask = batch["tgt_out_key_padding_mask"]
 
-    ce_loss = F.cross_entropy(
-        ce_logits.reshape(-1, vocab_size),
-        tgt_output.reshape(-1),
-        ignore_index=pad_id,
-    )
+    if token_weight is None:
+        ce_loss = F.cross_entropy(
+            ce_logits.reshape(-1, vocab_size),
+            tgt_output.reshape(-1),
+            ignore_index=pad_id,
+        )
+    else:   # CE per token × peso del token target, media sui token non di padding (scala uguale a sopra con pesi 1)
+        tgt = tgt_output.reshape(-1)
+        ce = F.cross_entropy(ce_logits.reshape(-1, vocab_size), tgt, ignore_index=pad_id, reduction="none")
+        ce_loss = (ce * token_weight[tgt]).sum() / (tgt != pad_id).sum().clamp(min=1)
 
     ctc_loss = ce_logits.new_tensor(0.0)
     if ctc_logits is not None and lambda_ctc > 0.0:
@@ -355,6 +363,7 @@ def train_epoch(
     aug_speed_max: float = 1.0,
     aug_frame_drop: float = 0.0,
     aug_fix_mask: bool = False,
+    token_weight: Optional[torch.Tensor] = None,
 ) -> dict[str, float]:
     device = torch.device(device)
     model.train()
@@ -397,6 +406,7 @@ def train_epoch(
                 gal_weight=gal_weight,
                 gal_sigma=gal_sigma,
                 lambda_ctc=lambda_ctc,
+                token_weight=token_weight,
             )
 
         if scaler is not None and use_amp:
@@ -535,6 +545,8 @@ def main():
                         help="Mani in coordinate locali (polso, scala polso→nocca del medio) + polsi come 6 feature; richiede --stats_valid_only")
     parser.add_argument("--presence_flags", action="store_true", default=None,
                         help="Aggiunge 4 feature di presenza (corpo, mano sx, mano dx, viso) per frame (default: no)")
+    parser.add_argument("--number_weight", type=float, default=None,
+                        help="Peso nella loss CE delle glosse numeriche (cardinali, ordinali, MINUS/PLUS; default 1.0)")
     parser.add_argument("--lambda_ctc", type=float, default=None, help="Peso della loss CTC (default 0.7)")
     parser.add_argument("--hflip_prob", type=float, default=None,
                         help="Probabilità di specchiare un'intera frase in training (default 0.5, 0 = mai)")
@@ -673,6 +685,8 @@ def main():
         cfg["hand_local"] = True
     if args.lambda_ctc is not None:
         cfg["lambda_ctc"] = args.lambda_ctc
+    if args.number_weight is not None:
+        cfg["number_weight"] = args.number_weight
 
     cli_overrides = {k: v for k, v in vars(args).items() if v is not None}
     if cli_overrides:
@@ -703,6 +717,13 @@ def main():
         target_field=cfg["target_field"],
     )
     print(f"[TRAIN] Vocab size: {tokenizer.vocab_size}")
+    token_weight = None   # solo nella loss CE di training: la val_loss resta confrontabile
+    if cfg.get("number_weight", 1.0) != 1.0:
+        token_weight = torch.ones(tokenizer.vocab_size)
+        nums = [i for t, i in tokenizer.token2idx.items() if is_number(t)]
+        token_weight[nums] = cfg["number_weight"]
+        token_weight = token_weight.to(device)
+        print(f"[TRAIN] number_weight={cfg['number_weight']} su {len(nums)} glosse numeriche")
 
     # ─────── Dataloaders ──────────────────────────────────
     # [FIX 3 + 4] Generator e worker_init_fn per riproducibilità del DataLoader
@@ -833,6 +854,7 @@ def main():
             aug_speed_max=cfg.get("aug_speed_max", 1.0),
             aug_frame_drop=cfg.get("aug_frame_drop_prob", 0.0),
             aug_fix_mask=cfg.get("aug_fix_mask", False),
+            token_weight=token_weight,
         )
 
         # Frequenza di validazione adattiva

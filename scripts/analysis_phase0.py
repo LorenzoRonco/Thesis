@@ -4,7 +4,6 @@ Input: JSON di evaluate.py --mode pipeline --save_hyps (hyps, refs, gloss_hyps, 
   .venv/bin/python scripts/analysis_phase0.py outputs/analysis/dev_s42.json outputs/analysis/dev_s43.json
 """
 import json
-import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,32 +13,8 @@ from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from transformer_only.bleu import compute_bleu  # noqa: E402
 from transformer_only.evaluate import compute_bleu_scores, compute_wer  # noqa: E402
+from transformer_only.gloss_categories import category  # noqa: E402
 from transformer_only.train_stage2_t5 import translate  # noqa: E402
-
-NUM = re.compile(r"^(NULL|EINS|ZWEI|DREI|VIER|FUENF|SECHS|SIEBEN|ACHT|NEUN|ZEHN|ELF|ZWOELF|.*ZEHN|.*ZIG|DREISSIG|"
-                 r".*HUNDERT|ERSTE|ZWEITE|DRITTE|.*TE|MINUS|PLUS)$")
-TIME = set("""MORGEN HEUTE NACHT ABEND MITTAG NACHMITTAG VORMITTAG TAG TAGSUEBER GANZTAGS AM-TAG HEUTE-NACHT MORGENS
-JETZT SPAETER FRUEH WOCHE WOCHENENDE MONTAG DIENSTAG MITTWOCH DONNERSTAG FREITAG SAMSTAG SONNTAG JANUAR FEBRUAR
-MAERZ APRIL MAI JUNI JULI AUGUST SEPTEMBER OKTOBER NOVEMBER DEZEMBER SOMMER WINTER HERBST FRUEHLING STUNDE
-IM-VERLAUF ANFANG NAECHSTE""".split())
-PLACE = set("""NORD SUED OST WEST NORDWEST NORDOST SUEDWEST SUEDOST MITTE REGION ALPEN KUESTE BERG FLUSS MEER SEE LAND
-DEUTSCH DEUTSCHLAND BAYERN EUROPA SKANDINAVIEN ALLGAEU SACHSEN FRANKREICH SCHOTTLAND RUEGEN ENGLAND THUERINGEN POLEN
-BERLIN BADEN DAENEMARK KOELN RUSSLAND ITALIEN SCHLESWIG HOLSTEIN EIFEL TAL WALD ORT ZONE GRENZE OBEN UNTEN""".split())
-WEATHER = set("""REGEN SONNE WOLKE SCHNEE GEWITTER WIND SCHAUER NEBEL STURM FROST GLATT HAGEL GRAUPEL ORKAN UNWETTER BLITZ
-DONNER EIS SCHNEIEN TIEF HOCH DRUCK LUFT TEMPERATUR GRAD KALT WARM MILD KUEHL HEISS FRISCH TROCKEN FEUCHT NASS
-SCHWUEL FREUNDLICH WECHSELHAFT KLAR TRUEB BEWOELKT SCHOEN STERN HIMMEL WEHEN SCHWACH STARK MAESSIG KRAEFTIG
-HEFTIG ENORM GEFRIEREN TAUEN AUFLOESEN AUFLOCKERUNG GEFAHR WARNUNG UEBERSCHWEMMUNG""".split())
-
-
-def category(g: str) -> str:
-    g = g.upper()
-    if NUM.match(g) and g not in TIME:
-        return "num"
-    for name, s in (("time", TIME), ("place", PLACE), ("weather", WEATHER)):
-        if g in s:
-            return name
-    return "other"
-
 
 def align(ref: list[str], hyp: list[str]) -> list[tuple[str, str | None, str | None]]:
     """Allineamento di Levenshtein: (op, glossa gold, glossa predetta), op in ok/sub/del/ins."""
