@@ -705,19 +705,23 @@ def build_tokenizer(
 
 def _compute_landmark_stats(samples: list[dict], valid_only: bool = False,
                             face_local_coords: bool = False,
+                            clamp: bool = False,
                             hand_local_coords: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """
     Calcola mean/std per-feature (shape: n. punti × 3, solo x/y/z) sul dataset.
     valid_only: per ogni punto contano solo i frame in cui è rilevato (non tutto 0).
     face_local_coords / hand_local_coords: stats su viso / mani in coordinate locali, più 3 stats finali
     per ogni centro (viso, mano sx, mano dx).
+    clamp: clamp a [0, 1] prima delle stats, come nel dataset (z di MediaPipe è quasi sempre < 0); implicito con face/hand_local.
     """
-    assert valid_only or not (face_local_coords or hand_local_coords), "face_local/hand_local richiedono valid_only"
+    assert valid_only or not (face_local_coords or hand_local_coords or clamp), "face_local/hand_local/clamp richiedono valid_only"
     ssum  = ssq = 0.0
     count = 0
     for sample in samples:
         try:
             arr = to_xyz(np.load(sample["npy_path"], mmap_mode="r")).astype(np.float32)
+            if clamp:
+                arr = np.clip(arr, 0.0, 1.0)
             n = (np.repeat(np.abs(arr).sum(-1) > 0, 3, axis=1) if valid_only
                  else np.ones((arr.shape[0], arr.shape[1] * 3), bool))   # (T, 282) frame validi
             if face_local_coords or hand_local_coords:   # clamp come nel dataset: z del viso è spesso < 0
@@ -768,6 +772,7 @@ def build_dataloaders(
     presence_flags:      bool = False,
     face_local:          bool = False,
     hand_local:          bool = False,
+    stats_clamp:         bool = False,
     generator: Optional[torch.Generator] = None,
     worker_init_fn: Optional[Callable[[int], None]] = None,
 ) -> dict[str, DataLoader]:
@@ -806,7 +811,8 @@ def build_dataloaders(
                 f"su {len(train_samples)} file..."
             )
             mean, std = _compute_landmark_stats(train_samples, valid_only=stats_valid_only,
-                                                face_local_coords=face_local, hand_local_coords=hand_local)
+                                                face_local_coords=face_local, hand_local_coords=hand_local,
+                                                clamp=stats_clamp)
             normalize_stats = {"mean": mean, "std": std}
             print("[build_dataloaders] Stats calcolate.")
     except Exception as e:

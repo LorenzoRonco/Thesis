@@ -19,4 +19,11 @@ m1, s1 = _compute_landmark_stats(s, valid_only=True)
 assert np.allclose(m0[:3], m1[:3]) and np.allclose(s0[:3], s1[:3]), "punto sempre presente: identico"
 assert np.allclose(m1[3:], 0.6) and np.allclose(s1[3:], 0.1), "punto 1: solo i frame rilevati"
 assert np.allclose(m0[3:], 0.3), "default storico: zeri inclusi"
+
+b = a.copy(); b[:, 0, 2] = -0.2                                          # z negativa come in MediaPipe
+np.save(d / "b.npy", b)
+sb = [{"npy_path": str(d / "b.npy")}]
+assert np.isclose(_compute_landmark_stats(sb, valid_only=True)[0][2], -0.2), "senza clamp: z grezza"
+mc, _ = _compute_landmark_stats(sb, valid_only=True, clamp=True)
+assert np.isclose(mc[2], 0.0) and np.allclose(mc[3:], m1[3:]), "clamp: z a 0 come nel dataset, il resto invariato"
 print("stats ok")
