@@ -6,7 +6,7 @@ Sign2Gloss2Text cascade. Stage 1 (`transformer_only/train.py`): landmarks → gl
 `train_stage2.py` or a fine-tuned mT5 (`train_stage2_t5.py`, current best).
 
 - Commands, flags and scripts: `docs/usage.md`. Results, failed attempts and lessons: `docs/experiments.md` — read it before proposing experiments.
-- Current best: Stage 1 layout 127, `--hflip_prob 0 --aug_fix_mask --stats_valid_only --face_local` (`outputs/phoenix_l127_validstats_facelocal_s42`, `_s43`, `_s44`, data `dataset/landmarks_l127_*`) + mT5-small `outputs/stage2_mt5-small/best` → pipeline BLEU-4 dev 21.13 / test 21.52 (mean over 3×2 seeds; without `--face_local`: 20.35 / 20.80). Original baseline `outputs/phoenix_det`: test 20.02.
+- Current best: Stage 1 layout 127, `--hflip_prob 0 --aug_fix_mask --stats_valid_only --face_local` (`outputs/phoenix_l127_validstats_facelocal_s42`, `_s43`, `_s44`, data `dataset/landmarks_l127_*`) + mT5-small `outputs/stage2_mt5-small/best` → pipeline BLEU-4 dev 21.13 / test 21.52 (mean over 3×2 seeds; without `--face_local`: 20.35 / 20.80). With `evaluate.py --batch_size 1` (no padding, correct protocol, see experiments): dev 21.25 / test 21.70. Original baseline `outputs/phoenix_det`: test 20.02.
 - `dataset/`, `outputs/`, `logs/` are gitignored: on a fresh machine data and checkpoints must be re-extracted/retrained (`scripts/extract_landmarks.py`, `scripts/experiments/`).
 
 ## Rules
