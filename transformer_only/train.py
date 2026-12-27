@@ -545,6 +545,8 @@ def main():
                         help="Mani in coordinate locali (polso, scala polso→nocca del medio) + polsi come 6 feature; richiede --stats_valid_only")
     parser.add_argument("--stats_clamp", action="store_true", default=None,
                         help="Stats calcolate dopo il clamp a [0, 1] come i dati (senza: z ha stats sbagliate); richiede --stats_valid_only")
+    parser.add_argument("--keep_z", action="store_true", default=None,
+                        help="Clamp a [0, 1] solo su x/y, z grezza (default: clamp anche z, che diventa quasi sempre 0); richiede --stats_valid_only")
     parser.add_argument("--presence_flags", action="store_true", default=None,
                         help="Aggiunge 4 feature di presenza (corpo, mano sx, mano dx, viso) per frame (default: no)")
     parser.add_argument("--number_weight", type=float, default=None,
@@ -681,6 +683,8 @@ def main():
         cfg["stats_valid_only"] = True
     if args.stats_clamp:
         cfg["stats_clamp"] = True
+    if args.keep_z:
+        cfg["keep_z"] = True
     if args.presence_flags:
         cfg["presence_flags"] = True
     if args.face_local:
@@ -762,6 +766,7 @@ def main():
         face_local=cfg.get("face_local", False),
         hand_local=cfg.get("hand_local", False),
         stats_clamp=cfg.get("stats_clamp", False),
+        keep_z=cfg.get("keep_z", False),
         # [FIX 3] Passa generator e worker_init_fn — se build_dataloaders li supporta
         # In caso contrario, applicarli manualmente al DataLoader restituito (vedi sotto)
         generator=dl_generator,

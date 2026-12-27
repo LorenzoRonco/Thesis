@@ -353,7 +353,9 @@ class PhoenixDataset(Dataset):
         presence_flags: bool = False,
         face_local: bool = False,
         hand_local: bool = False,
+        keep_z: bool = False,
     ):
+        self.keep_z          = keep_z         # clamp a [0, 1] solo su x/y: z di MediaPipe è relativa e quasi sempre < 0
         self.face_local      = face_local     # viso in coordinate locali + centro del viso come 3 feature in più
         self.hand_local      = hand_local     # mani in coordinate locali (polso) + posizione dei polsi come 6 feature in più
         self.hflip_prob      = hflip_prob
@@ -459,7 +461,10 @@ class PhoenixDataset(Dataset):
         # ── Clip coordinate al range [0, 1] ───────────────────────────
         # MediaPipe emette x, y, z già normalizzati per dimensione immagine,
         # ma possono occasionalmente sforare. La clip garantisce il range.
-        lm = lm.clamp(0.0, 1.0)
+        if self.keep_z:
+            lm[..., :2] = lm[..., :2].clamp(0.0, 1.0)
+        else:
+            lm = lm.clamp(0.0, 1.0)
 
         # ── Troncamento temporale ─────────────────────────────────────
         if self.max_src_len and lm.shape[0] > self.max_src_len:
@@ -706,13 +711,15 @@ def build_tokenizer(
 def _compute_landmark_stats(samples: list[dict], valid_only: bool = False,
                             face_local_coords: bool = False,
                             clamp: bool = False,
-                            hand_local_coords: bool = False) -> tuple[np.ndarray, np.ndarray]:
+                            hand_local_coords: bool = False,
+                            keep_z: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """
     Calcola mean/std per-feature (shape: n. punti × 3, solo x/y/z) sul dataset.
     valid_only: per ogni punto contano solo i frame in cui è rilevato (non tutto 0).
     face_local_coords / hand_local_coords: stats su viso / mani in coordinate locali, più 3 stats finali
     per ogni centro (viso, mano sx, mano dx).
     clamp: clamp a [0, 1] prima delle stats, come nel dataset (z di MediaPipe è quasi sempre < 0); implicito con face/hand_local.
+    keep_z: il clamp (esplicito o implicito) tocca solo x/y, come nel dataset con keep_z.
     """
     assert valid_only or not (face_local_coords or hand_local_coords or clamp), "face_local/hand_local/clamp richiedono valid_only"
     ssum  = ssq = 0.0
@@ -720,12 +727,13 @@ def _compute_landmark_stats(samples: list[dict], valid_only: bool = False,
     for sample in samples:
         try:
             arr = to_xyz(np.load(sample["npy_path"], mmap_mode="r")).astype(np.float32)
-            if clamp:
-                arr = np.clip(arr, 0.0, 1.0)
+            if clamp or face_local_coords or hand_local_coords:   # clamp come nel dataset
+                arr = arr.copy()
+                arr[..., :(2 if keep_z else 3)] = np.clip(arr[..., :(2 if keep_z else 3)], 0.0, 1.0)
             n = (np.repeat(np.abs(arr).sum(-1) > 0, 3, axis=1) if valid_only
                  else np.ones((arr.shape[0], arr.shape[1] * 3), bool))   # (T, 282) frame validi
             if face_local_coords or hand_local_coords:   # clamp come nel dataset: z del viso è spesso < 0
-                arr, center, _ = local_parts(np.clip(arr, 0.0, 1.0), face_local_coords, hand_local_coords)
+                arr, center, _ = local_parts(arr, face_local_coords, hand_local_coords)
                 T = arr.shape[0]
                 has = (np.abs(center.reshape(T, -1, 3)).sum(-1) > 0).repeat(3, 1)   # centri solo dove la parte c'è
                 arr = np.concatenate([arr.reshape(T, -1), center], 1)
@@ -773,6 +781,7 @@ def build_dataloaders(
     face_local:          bool = False,
     hand_local:          bool = False,
     stats_clamp:         bool = False,
+    keep_z:              bool = False,
     generator: Optional[torch.Generator] = None,
     worker_init_fn: Optional[Callable[[int], None]] = None,
 ) -> dict[str, DataLoader]:
@@ -812,7 +821,7 @@ def build_dataloaders(
             )
             mean, std = _compute_landmark_stats(train_samples, valid_only=stats_valid_only,
                                                 face_local_coords=face_local, hand_local_coords=hand_local,
-                                                clamp=stats_clamp)
+                                                clamp=stats_clamp, keep_z=keep_z)
             normalize_stats = {"mean": mean, "std": std}
             print("[build_dataloaders] Stats calcolate.")
     except Exception as e:
@@ -853,6 +862,7 @@ def build_dataloaders(
             presence_flags=presence_flags,
             face_local=face_local,
             hand_local=hand_local,
+            keep_z=keep_z,
         )
 
         if use_bucketing:

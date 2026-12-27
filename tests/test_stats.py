@@ -26,4 +26,6 @@ sb = [{"npy_path": str(d / "b.npy")}]
 assert np.isclose(_compute_landmark_stats(sb, valid_only=True)[0][2], -0.2), "senza clamp: z grezza"
 mc, _ = _compute_landmark_stats(sb, valid_only=True, clamp=True)
 assert np.isclose(mc[2], 0.0) and np.allclose(mc[3:], m1[3:]), "clamp: z a 0 come nel dataset, il resto invariato"
+mk, _ = _compute_landmark_stats(sb, valid_only=True, clamp=True, keep_z=True)
+assert np.isclose(mk[2], -0.2) and np.allclose(mk[3:], m1[3:]), "keep_z: z grezza anche con clamp"
 print("stats ok")

@@ -323,7 +323,8 @@ def _resolve_data_weights(cli_cfg: dict, ckpt_cfg: dict) -> dict:
 
 
 def _compute_landmark_stats(train_csv: str | Path, landmarks_dir: str | Path, valid_only: bool = False,
-                            face_local: bool = False, hand_local: bool = False, clamp: bool = False) -> dict | None:
+                            face_local: bool = False, hand_local: bool = False, clamp: bool = False,
+                            keep_z: bool = False) -> dict | None:
     train_csv     = Path(train_csv)
     landmarks_dir = Path(landmarks_dir)
     if not train_csv.exists() or not landmarks_dir.exists():
@@ -332,7 +333,8 @@ def _compute_landmark_stats(train_csv: str | Path, landmarks_dir: str | Path, va
         with open(train_csv, newline="", encoding="utf-8") as f:
             npys = [landmarks_dir / f"{r['name'].strip()}_landmarks.npy" for r in csv.DictReader(f, delimiter="|")]
         mean, std = _loader_landmark_stats([{"npy_path": str(p)} for p in npys if p.exists()], valid_only=True,
-                                           face_local_coords=face_local, hand_local_coords=hand_local, clamp=clamp)
+                                           face_local_coords=face_local, hand_local_coords=hand_local, clamp=clamp,
+                                           keep_z=keep_z)
         return {"mean": mean, "std": std}
     ssum = ssq = None
     count = 0
@@ -479,7 +481,7 @@ def evaluate_stage1(cfg: dict) -> dict:
         print("[EVAL/S1] Calcolo stats normalizzazione...")
         normalize_stats = _compute_landmark_stats(train_csv, train_lm_dir, ckpt_cfg.get("stats_valid_only", False),
                                                   ckpt_cfg.get("face_local", False), ckpt_cfg.get("hand_local", False),
-                                                  ckpt_cfg.get("stats_clamp", False))
+                                                  ckpt_cfg.get("stats_clamp", False), ckpt_cfg.get("keep_z", False))
 
     # Dataset: target = gloss (orth)
     dataset = PhoenixDataset(
@@ -498,6 +500,7 @@ def evaluate_stage1(cfg: dict) -> dict:
         presence_flags=ckpt_cfg.get("presence_flags", False),
         face_local=ckpt_cfg.get("face_local", False),
         hand_local=ckpt_cfg.get("hand_local", False),
+        keep_z=ckpt_cfg.get("keep_z", False),
     )
     print(f"[EVAL/S1] Dataset: {len(dataset)} campioni")
 
@@ -690,7 +693,7 @@ def evaluate_pipeline(cfg: dict) -> dict:
         print("[EVAL/PL] Calcolo stats normalizzazione...")
         normalize_stats = _compute_landmark_stats(train_csv, train_lm_dir, ckpt_cfg.get("stats_valid_only", False),
                                                   ckpt_cfg.get("face_local", False), ckpt_cfg.get("hand_local", False),
-                                                  ckpt_cfg.get("stats_clamp", False))
+                                                  ckpt_cfg.get("stats_clamp", False), ckpt_cfg.get("keep_z", False))
 
     # Dataset: usiamo target_field='orth' per avere i gloss gold come riferimento
     # e leggiamo le translation gold separatamente dal CSV
@@ -710,6 +713,7 @@ def evaluate_pipeline(cfg: dict) -> dict:
         presence_flags=ckpt_cfg.get("presence_flags", False),
         face_local=ckpt_cfg.get("face_local", False),
         hand_local=ckpt_cfg.get("hand_local", False),
+        keep_z=ckpt_cfg.get("keep_z", False),
     )
 
     # Legge anche le translation gold per la valutazione finale
